@@ -1,0 +1,6 @@
+{
+  "name": "Kertas — Buku Tulis Digital & Anotasi PDF",
+  "description": "Aplikasi buku tulis digital lintas perangkat (Android, iOS, iPad, Tablet, Web) dengan sinkronisasi cloud real-time, dukungan stylus pen, template kertas, anotasi PDF, mode gelap, dan pengenalan tulisan tangan menjadi teks.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

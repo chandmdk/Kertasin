@@ -1,0 +1,614 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+  type Unsubscribe,
+} from 'firebase/firestore';
+import type { User } from 'firebase/auth';
+import { db, handleFirestoreError, OperationType } from './firebase';
+import { deletePdfPageAsset, savePdfPageAsset } from './pdfCache';
+import {
+  BLUEPRINT_LIMITS,
+  type CoverPattern,
+  type FolderItem,
+  type LanguageCode,
+  type NotebookItem,
+  type NotebookPage,
+  type PaperColor,
+  type PaperTemplate,
+  type ShapeData,
+  type StrokeData,
+  type TextBoxData,
+  type ThemeMode,
+  type UserProfile,
+} from '../types/notebook';
+
+export function makeSafeId(prefix: string): string {
+  const rand =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().replace(/[^a-zA-Z0-9]/g, '').slice(0, 14)
+      : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  return `${prefix}_${rand}`;
+}
+
+function clampString(val: string, max: number): string {
+  return val.trim().slice(0, max);
+}
+
+function toMillis(ts: unknown): number {
+  if (!ts) return 0;
+  if (typeof ts === 'number') return ts;
+  if (typeof ts === 'object' && ts !== null && 'toMillis' in ts) {
+    const fn = (ts as { toMillis?: () => number }).toMillis;
+    if (typeof fn === 'function') return fn();
+  }
+  return 0;
+}
+
+/** Ensure authenticated user profile exists in Firestore and sync latest Google profile info */
+export async function ensureUserProfile(
+  user: User,
+  defaultTheme: ThemeMode,
+  defaultLanguage: LanguageCode,
+): Promise<UserProfile> {
+  const path = `users/${user.uid}`;
+  const ref = doc(db, 'users', user.uid);
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      const profile: UserProfile = {
+        uid: user.uid,
+        displayName: clampString(user.displayName || 'User', BLUEPRINT_LIMITS.MAX_DISPLAY_NAME),
+        email: clampString(user.email || '', BLUEPRINT_LIMITS.MAX_EMAIL),
+        photoURL: clampString(user.photoURL || '', BLUEPRINT_LIMITS.MAX_PHOTO_URL),
+        theme: defaultTheme,
+        language: defaultLanguage,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      await setDoc(ref, profile);
+      return profile;
+    }
+    return snap.data() as UserProfile;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function updateUserPreferences(
+  uid: string,
+  theme: ThemeMode,
+  language: LanguageCode,
+): Promise<void> {
+  const path = `users/${uid}`;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      theme,
+      language,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+/** Real-time folders listener */
+export function subscribeFolders(
+  uid: string,
+  onData: (folders: FolderItem[]) => void,
+  onError?: (err: Error) => void,
+): Unsubscribe {
+  const path = `users/${uid}/folders`;
+  const q = query(collection(db, 'users', uid, 'folders'), where('ownerId', '==', uid), limit(100));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items = snapshot.docs.map((d) => d.data() as FolderItem);
+      items.sort((a, b) => a.name.localeCompare(b.name));
+      onData(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (e) {
+        if (onError && e instanceof Error) onError(e);
+      }
+    },
+  );
+}
+
+/** Real-time notebooks listener */
+export function subscribeNotebooks(
+  uid: string,
+  onData: (notebooks: NotebookItem[]) => void,
+  onError?: (err: Error) => void,
+): Unsubscribe {
+  const path = `users/${uid}/notebooks`;
+  const q = query(collection(db, 'users', uid, 'notebooks'), where('ownerId', '==', uid), limit(150));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items = snapshot.docs.map((d) => d.data() as NotebookItem);
+      items.sort((a, b) => toMillis(b.updatedAt) - toMillis(a.updatedAt));
+      onData(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (e) {
+        if (onError && e instanceof Error) onError(e);
+      }
+    },
+  );
+}
+
+/** Real-time pages listener for an active notebook */
+export function subscribePages(
+  uid: string,
+  notebookId: string,
+  onData: (pages: NotebookPage[]) => void,
+  onError?: (err: Error) => void,
+): Unsubscribe {
+  const path = `users/${uid}/notebooks/${notebookId}/pages`;
+  const q = query(
+    collection(db, 'users', uid, 'notebooks', notebookId, 'pages'),
+    where('ownerId', '==', uid),
+    limit(200),
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items = snapshot.docs.map((d) => d.data() as NotebookPage);
+      items.sort((a, b) => a.pageNumber - b.pageNumber);
+      onData(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (e) {
+        if (onError && e instanceof Error) onError(e);
+      }
+    },
+  );
+}
+
+export async function createFolder(
+  uid: string,
+  name: string,
+  color: string,
+  parentId = '',
+): Promise<FolderItem> {
+  const id = makeSafeId('fld');
+  const path = `users/${uid}/folders/${id}`;
+  const cleanName = clampString(name || 'Folder', BLUEPRINT_LIMITS.MAX_FOLDER_NAME) || 'Folder';
+  const payload: FolderItem = {
+    id,
+    ownerId: uid,
+    name: cleanName,
+    color: clampString(color || '#1F4E46', 24),
+    parentId: parentId && BLUEPRINT_LIMITS.ID_PATTERN.test(parentId) ? parentId : '',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(doc(db, 'users', uid, 'folders', id), payload);
+    return payload;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateFolder(
+  uid: string,
+  folderId: string,
+  updates: { name: string; color: string; parentId: string },
+): Promise<void> {
+  const path = `users/${uid}/folders/${folderId}`;
+  try {
+    await updateDoc(doc(db, 'users', uid, 'folders', folderId), {
+      name: clampString(updates.name || 'Folder', BLUEPRINT_LIMITS.MAX_FOLDER_NAME) || 'Folder',
+      color: clampString(updates.color || '#1F4E46', 24),
+      parentId: updates.parentId && BLUEPRINT_LIMITS.ID_PATTERN.test(updates.parentId) ? updates.parentId : '',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteFolder(
+  uid: string,
+  folderId: string,
+  notebooksInFolder: NotebookItem[],
+): Promise<void> {
+  const path = `users/${uid}/folders/${folderId}`;
+  try {
+    // Move notebooks inside this folder back to root first
+    for (const nb of notebooksInFolder) {
+      await updateDoc(doc(db, 'users', uid, 'notebooks', nb.id), {
+        folderId: '',
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await deleteDoc(doc(db, 'users', uid, 'folders', folderId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function createNotebook(
+  uid: string,
+  input: {
+    title: string;
+    type?: 'notebook' | 'pdf';
+    folderId?: string;
+    coverStyle: string;
+    coverColor: string;
+    coverPattern: CoverPattern;
+    defaultTemplate: PaperTemplate;
+    defaultPaperColor: PaperColor;
+  },
+): Promise<NotebookItem> {
+  const id = makeSafeId('nb');
+  const pageId = makeSafeId('pg');
+  const path = `users/${uid}/notebooks/${id}`;
+
+  const notebook: NotebookItem = {
+    id,
+    ownerId: uid,
+    title: clampString(input.title || 'Untitled', BLUEPRINT_LIMITS.MAX_TITLE) || 'Untitled',
+    type: input.type || 'notebook',
+    folderId: input.folderId && BLUEPRINT_LIMITS.ID_PATTERN.test(input.folderId) ? input.folderId : '',
+    coverStyle: clampString(input.coverStyle || 'linen-sage', 40),
+    coverColor: clampString(input.coverColor || '#1F4E46', 24),
+    coverPattern: input.coverPattern || 'solid',
+    defaultTemplate: input.defaultTemplate || 'ruled-wide',
+    defaultPaperColor: input.defaultPaperColor || 'warm',
+    isFavorite: false,
+    pageCount: 1,
+    searchPreview: '',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  const firstPage: NotebookPage = {
+    id: pageId,
+    ownerId: uid,
+    notebookId: id,
+    pageNumber: 1,
+    template: notebook.defaultTemplate,
+    paperColor: notebook.defaultPaperColor,
+    width: BLUEPRINT_LIMITS.DEFAULT_PAGE_WIDTH,
+    height: BLUEPRINT_LIMITS.DEFAULT_PAGE_HEIGHT,
+    bookmarked: false,
+    strokes: [],
+    shapes: [],
+    textBoxes: [],
+    recognizedText: '',
+    pdfBgDataUrl: '',
+    pdfPageIndex: -1,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'users', uid, 'notebooks', id), notebook);
+    batch.set(doc(db, 'users', uid, 'notebooks', id, 'pages', pageId), firstPage);
+    await batch.commit();
+    return notebook;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export interface ImportedPdfPagePayload {
+  width: number;
+  height: number;
+  cloudDataUrl: string;
+  hdDataUrl: string;
+  pageIndex: number;
+}
+
+export async function createPdfNotebook(
+  uid: string,
+  input: {
+    title: string;
+    folderId?: string;
+    coverStyle: string;
+    coverColor: string;
+    coverPattern: CoverPattern;
+    pages: ImportedPdfPagePayload[];
+  },
+): Promise<NotebookItem> {
+  const id = makeSafeId('pdf');
+  const path = `users/${uid}/notebooks/${id}`;
+  const cleanTitle = clampString(input.title || 'PDF Document', BLUEPRINT_LIMITS.MAX_TITLE) || 'PDF Document';
+
+  const notebook: NotebookItem = {
+    id,
+    ownerId: uid,
+    title: cleanTitle,
+    type: 'pdf',
+    folderId: input.folderId && BLUEPRINT_LIMITS.ID_PATTERN.test(input.folderId) ? input.folderId : '',
+    coverStyle: clampString(input.coverStyle || 'ink-slate', 40),
+    coverColor: clampString(input.coverColor || '#2B313B', 24),
+    coverPattern: input.coverPattern || 'photo',
+    defaultTemplate: 'blank',
+    defaultPaperColor: 'white',
+    isFavorite: false,
+    pageCount: input.pages.length,
+    searchPreview: '',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(db, 'users', uid, 'notebooks', id), notebook);
+
+    // Write pages in batches of 15 to respect payload limits cleanly
+    for (let i = 0; i < input.pages.length; i++) {
+      const p = input.pages[i];
+      const pageId = makeSafeId(`pg${i + 1}`);
+      const safeCloudUrl =
+        p.cloudDataUrl.length <= BLUEPRINT_LIMITS.MAX_PDF_BG_LENGTH ? p.cloudDataUrl : '';
+
+      // Always store HD asset locally in IndexedDB for ultra-crisp rendering on this device
+      if (p.hdDataUrl) {
+        await savePdfPageAsset(`${id}_${pageId}`, p.hdDataUrl);
+      }
+
+      const pageDoc: NotebookPage = {
+        id: pageId,
+        ownerId: uid,
+        notebookId: id,
+        pageNumber: i + 1,
+        template: 'blank',
+        paperColor: 'white',
+        width: Math.max(300, Math.min(3000, Math.round(p.width))),
+        height: Math.max(300, Math.min(4000, Math.round(p.height))),
+        bookmarked: false,
+        strokes: [],
+        shapes: [],
+        textBoxes: [],
+        recognizedText: '',
+        pdfBgDataUrl: safeCloudUrl,
+        pdfPageIndex: p.pageIndex,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      await setDoc(doc(db, 'users', uid, 'notebooks', id, 'pages', pageId), pageDoc);
+    }
+
+    return notebook;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateNotebookDetails(
+  uid: string,
+  notebookId: string,
+  updates: {
+    title: string;
+    folderId: string;
+    coverStyle: string;
+    coverColor: string;
+    coverPattern: CoverPattern;
+    defaultTemplate: PaperTemplate;
+    defaultPaperColor: PaperColor;
+  },
+): Promise<void> {
+  const path = `users/${uid}/notebooks/${notebookId}`;
+  try {
+    await updateDoc(doc(db, 'users', uid, 'notebooks', notebookId), {
+      title: clampString(updates.title || 'Untitled', BLUEPRINT_LIMITS.MAX_TITLE) || 'Untitled',
+      folderId: updates.folderId && BLUEPRINT_LIMITS.ID_PATTERN.test(updates.folderId) ? updates.folderId : '',
+      coverStyle: clampString(updates.coverStyle, 40),
+      coverColor: clampString(updates.coverColor, 24),
+      coverPattern: updates.coverPattern,
+      defaultTemplate: updates.defaultTemplate,
+      defaultPaperColor: updates.defaultPaperColor,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function toggleNotebookFavorite(
+  uid: string,
+  notebookId: string,
+  isFavorite: boolean,
+): Promise<void> {
+  const path = `users/${uid}/notebooks/${notebookId}`;
+  try {
+    await updateDoc(doc(db, 'users', uid, 'notebooks', notebookId), {
+      isFavorite,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteNotebook(uid: string, notebookId: string): Promise<void> {
+  const path = `users/${uid}/notebooks/${notebookId}`;
+  try {
+    const pagesSnap = await getDocs(
+      query(
+        collection(db, 'users', uid, 'notebooks', notebookId, 'pages'),
+        where('ownerId', '==', uid),
+        limit(200),
+      ),
+    );
+    for (const pageDoc of pagesSnap.docs) {
+      await deletePdfPageAsset(`${notebookId}_${pageDoc.id}`);
+      await deleteDoc(pageDoc.ref);
+    }
+    await deleteDoc(doc(db, 'users', uid, 'notebooks', notebookId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function addNotebookPage(
+  uid: string,
+  notebookId: string,
+  input: {
+    pageNumber: number;
+    template: PaperTemplate;
+    paperColor: PaperColor;
+    width?: number;
+    height?: number;
+    strokes?: StrokeData[];
+    shapes?: ShapeData[];
+    textBoxes?: TextBoxData[];
+    recognizedText?: string;
+    pdfBgDataUrl?: string;
+    pdfPageIndex?: number;
+  },
+  newPageCount: number,
+): Promise<NotebookPage> {
+  const pageId = makeSafeId('pg');
+  const path = `users/${uid}/notebooks/${notebookId}/pages/${pageId}`;
+  const pageDoc: NotebookPage = {
+    id: pageId,
+    ownerId: uid,
+    notebookId,
+    pageNumber: Math.max(1, Math.min(500, input.pageNumber)),
+    template: input.template,
+    paperColor: input.paperColor,
+    width: Math.max(300, Math.min(3000, Math.round(input.width || BLUEPRINT_LIMITS.DEFAULT_PAGE_WIDTH))),
+    height: Math.max(300, Math.min(4000, Math.round(input.height || BLUEPRINT_LIMITS.DEFAULT_PAGE_HEIGHT))),
+    bookmarked: false,
+    strokes: (input.strokes || []).slice(0, BLUEPRINT_LIMITS.MAX_STROKES),
+    shapes: (input.shapes || []).slice(0, BLUEPRINT_LIMITS.MAX_SHAPES),
+    textBoxes: (input.textBoxes || []).slice(0, BLUEPRINT_LIMITS.MAX_TEXTBOXES),
+    recognizedText: clampString(input.recognizedText || '', BLUEPRINT_LIMITS.MAX_RECOGNIZED_TEXT),
+    pdfBgDataUrl: (input.pdfBgDataUrl || '').slice(0, BLUEPRINT_LIMITS.MAX_PDF_BG_LENGTH),
+    pdfPageIndex: typeof input.pdfPageIndex === 'number' ? input.pdfPageIndex : -1,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(doc(db, 'users', uid, 'notebooks', notebookId, 'pages', pageId), pageDoc);
+    await updateDoc(doc(db, 'users', uid, 'notebooks', notebookId), {
+      pageCount: Math.max(1, Math.min(500, newPageCount)),
+      updatedAt: serverTimestamp(),
+    });
+    return pageDoc;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function savePageContent(
+  uid: string,
+  notebookId: string,
+  pageId: string,
+  content: {
+    strokes: StrokeData[];
+    shapes: ShapeData[];
+    textBoxes: TextBoxData[];
+    recognizedText: string;
+  },
+  notebookSearchPreview?: string,
+  pageCount?: number,
+): Promise<void> {
+  const path = `users/${uid}/notebooks/${notebookId}/pages/${pageId}`;
+  try {
+    await updateDoc(doc(db, 'users', uid, 'notebooks', notebookId, 'pages', pageId), {
+      strokes: content.strokes.slice(0, BLUEPRINT_LIMITS.MAX_STROKES),
+      shapes: content.shapes.slice(0, BLUEPRINT_LIMITS.MAX_SHAPES),
+      textBoxes: content.textBoxes.slice(0, BLUEPRINT_LIMITS.MAX_TEXTBOXES),
+      recognizedText: clampString(content.recognizedText || '', BLUEPRINT_LIMITS.MAX_RECOGNIZED_TEXT),
+      updatedAt: serverTimestamp(),
+    });
+
+    if (typeof notebookSearchPreview === 'string' && typeof pageCount === 'number') {
+      await updateDoc(doc(db, 'users', uid, 'notebooks', notebookId), {
+        pageCount: Math.max(0, Math.min(500, pageCount)),
+        searchPreview: clampString(notebookSearchPreview, BLUEPRINT_LIMITS.MAX_SEARCH_PREVIEW),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updatePageTemplate(
+  uid: string,
+  notebookId: string,
+  pageId: string,
+  template: PaperTemplate,
+  paperColor: PaperColor,
+): Promise<void> {
+  const path = `users/${uid}/notebooks/${notebookId}/pages/${pageId}`;
+  try {
+    await updateDoc(doc(db, 'users', uid, 'notebooks', notebookId, 'pages', pageId), {
+      template,
+      paperColor,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function togglePageBookmark(
+  uid: string,
+  notebookId: string,
+  pageId: string,
+  bookmarked: boolean,
+): Promise<void> {
+  const path = `users/${uid}/notebooks/${notebookId}/pages/${pageId}`;
+  try {
+    await updateDoc(doc(db, 'users', uid, 'notebooks', notebookId, 'pages', pageId), {
+      bookmarked,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteNotebookPage(
+  uid: string,
+  notebookId: string,
+  pageId: string,
+  remainingPages: NotebookPage[],
+): Promise<void> {
+  const path = `users/${uid}/notebooks/${notebookId}/pages/${pageId}`;
+  try {
+    await deletePdfPageAsset(`${notebookId}_${pageId}`);
+    await deleteDoc(doc(db, 'users', uid, 'notebooks', notebookId, 'pages', pageId));
+    // Re-index page numbers sequentially
+    for (let i = 0; i < remainingPages.length; i++) {
+      const p = remainingPages[i];
+      if (p.pageNumber !== i + 1) {
+        await updateDoc(doc(db, 'users', uid, 'notebooks', notebookId, 'pages', p.id), {
+          pageNumber: i + 1,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+    await updateDoc(doc(db, 'users', uid, 'notebooks', notebookId), {
+      pageCount: Math.max(0, Math.min(500, remainingPages.length)),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}

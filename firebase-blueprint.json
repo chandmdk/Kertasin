@@ -1,0 +1,291 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile and app preferences (theme and language).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["light", "dark"]
+        },
+        "language": {
+          "type": "string",
+          "enum": ["id", "en"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "email", "photoURL", "theme", "language", "createdAt", "updatedAt"]
+    },
+    "Folder": {
+      "title": "Folder",
+      "description": "User bookshelf folder for organizing digital notebooks and PDFs.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "color": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "parentId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "name", "color", "parentId", "createdAt", "updatedAt"]
+    },
+    "Notebook": {
+      "title": "Notebook",
+      "description": "A digital notebook or imported PDF annotation document.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "type": {
+          "type": "string",
+          "enum": ["notebook", "pdf"]
+        },
+        "folderId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "coverStyle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "coverColor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "coverPattern": {
+          "type": "string",
+          "enum": ["solid", "grid", "lines", "dots", "linen", "photo"]
+        },
+        "defaultTemplate": {
+          "type": "string",
+          "enum": ["blank", "ruled-wide", "ruled-narrow", "grid", "dotted", "cornell", "planner", "music"]
+        },
+        "defaultPaperColor": {
+          "type": "string",
+          "enum": ["white", "warm", "dark"]
+        },
+        "isFavorite": {
+          "type": "boolean"
+        },
+        "pageCount": {
+          "type": "integer"
+        },
+        "searchPreview": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "type",
+        "folderId",
+        "coverStyle",
+        "coverColor",
+        "coverPattern",
+        "defaultTemplate",
+        "defaultPaperColor",
+        "isFavorite",
+        "pageCount",
+        "searchPreview",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "NotebookPage": {
+      "title": "NotebookPage",
+      "description": "Individual page inside a notebook containing vector ink strokes, shapes, typed text boxes, OCR text, and optional PDF page asset.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "notebookId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "pageNumber": {
+          "type": "integer"
+        },
+        "template": {
+          "type": "string",
+          "enum": ["blank", "ruled-wide", "ruled-narrow", "grid", "dotted", "cornell", "planner", "music"]
+        },
+        "paperColor": {
+          "type": "string",
+          "enum": ["white", "warm", "dark"]
+        },
+        "width": {
+          "type": "number"
+        },
+        "height": {
+          "type": "number"
+        },
+        "bookmarked": {
+          "type": "boolean"
+        },
+        "strokes": {
+          "type": "array",
+          "description": "Bounded array of up to 400 vector strokes."
+        },
+        "shapes": {
+          "type": "array",
+          "description": "Bounded array of up to 200 vector shapes."
+        },
+        "textBoxes": {
+          "type": "array",
+          "description": "Bounded array of up to 150 typed text boxes."
+        },
+        "recognizedText": {
+          "type": "string",
+          "maxLength": 10000
+        },
+        "pdfBgDataUrl": {
+          "type": "string",
+          "maxLength": 350000
+        },
+        "pdfPageIndex": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "notebookId",
+        "pageNumber",
+        "template",
+        "paperColor",
+        "width",
+        "height",
+        "bookmarked",
+        "strokes",
+        "shapes",
+        "textBoxes",
+        "recognizedText",
+        "pdfBgDataUrl",
+        "pdfPageIndex",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile and UI preferences (PII isolated strictly to owner)."
+    },
+    "/users/{userId}/folders/{folderId}": {
+      "schema": { "$ref": "#/entities/Folder" },
+      "description": "Folders owned by the user."
+    },
+    "/users/{userId}/notebooks/{notebookId}": {
+      "schema": { "$ref": "#/entities/Notebook" },
+      "description": "Notebooks and imported PDF documents owned by the user."
+    },
+    "/users/{userId}/notebooks/{notebookId}/pages/{pageId}": {
+      "schema": { "$ref": "#/entities/NotebookPage" },
+      "description": "Pages belonging to a notebook with vector annotations and templates."
+    }
+  }
+}

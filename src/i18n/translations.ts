@@ -1,0 +1,445 @@
+import type { LanguageCode, PaperColor, PaperTemplate, ShapeKind } from '../types/notebook';
+
+export interface Translations {
+  appName: string;
+  tagline: string;
+  signInTitle: string;
+  signInSubtitle: string;
+  signInWithGoogle: string;
+  signingIn: string;
+  signOut: string;
+  syncSynced: string;
+  syncSaving: string;
+  syncOffline: string;
+  syncError: string;
+  installApp: string;
+  installOnIOS: string;
+  iosInstallTitle: string;
+  iosInstallStep1: string;
+  iosInstallStep2: string;
+  close: string;
+  cancel: string;
+  save: string;
+  create: string;
+  delete: string;
+  rename: string;
+  move: string;
+  confirm: string;
+  navAllDocs: string;
+  navFolders: string;
+  navFavorites: string;
+  navSearch: string;
+  newNotebook: string;
+  newFolder: string;
+  importPdf: string;
+  importingPdf: string;
+  searchPlaceholder: string;
+  noSearchResults: string;
+  emptyLibraryTitle: string;
+  emptyLibraryDesc: string;
+  emptyFavoritesTitle: string;
+  emptyFavoritesDesc: string;
+  emptyFolderTitle: string;
+  emptyFolderDesc: string;
+  rootLibrary: string;
+  pagesCount: (count: number) => string;
+  pdfDocument: string;
+  notebookDocument: string;
+  favorite: string;
+  unfavorite: string;
+  editNotebook: string;
+  deleteNotebookConfirm: string;
+  deleteFolderConfirm: string;
+  notebookTitleLabel: string;
+  notebookTitlePlaceholder: string;
+  folderNameLabel: string;
+  folderNamePlaceholder: string;
+  folderLabel: string;
+  noFolder: string;
+  coverLabel: string;
+  templateLabel: string;
+  paperColorLabel: string;
+  themeLight: string;
+  themeDark: string;
+  languageSwitch: string;
+  backToLibrary: string;
+  pageLabel: string;
+  addPage: string;
+  duplicatePage: string;
+  deletePage: string;
+  deletePageConfirm: string;
+  changeTemplate: string;
+  bookmarkPage: string;
+  bookmarked: string;
+  bookmarksTitle: string;
+  noBookmarks: string;
+  pagesDrawerTitle: string;
+  exportTitle: string;
+  exportCurrentPng: string;
+  exportFullPdf: string;
+  exporting: string;
+  toolPen: string;
+  toolHighlighter: string;
+  toolEraser: string;
+  toolShape: string;
+  toolLasso: string;
+  toolText: string;
+  toolPan: string;
+  penFountain: string;
+  penBallpoint: string;
+  penBrush: string;
+  eraserStroke: string;
+  eraserPrecision: string;
+  clearPage: string;
+  clearPageConfirm: string;
+  palmRejectionOn: string;
+  palmRejectionOff: string;
+  stylusOnlyHint: string;
+  undo: string;
+  redo: string;
+  zoomReset: string;
+  ocrTitle: string;
+  ocrPageBtn: string;
+  ocrSelectionBtn: string;
+  ocrProcessing: string;
+  ocrEmpty: string;
+  ocrCopy: string;
+  ocrCopied: string;
+  ocrInsertTextBox: string;
+  ocrSavedIndex: string;
+  ocrError: string;
+  lassoActions: string;
+  lassoRecolor: string;
+  lassoDelete: string;
+  lassoToText: string;
+  lassoHint: string;
+  textPlaceholder: string;
+  textTapHint: string;
+  searchInBook: string;
+  searchInBookPlaceholder: string;
+  noMatchesInBook: string;
+  matchedOnPage: (num: number) => string;
+  templates: Record<PaperTemplate, string>;
+  paperColors: Record<PaperColor, string>;
+  shapes: Record<ShapeKind, string>;
+  featureStylus: string;
+  featurePdf: string;
+  featureOcr: string;
+  featureCloud: string;
+  offlineBanner: string;
+  sortUpdated: string;
+  sortTitle: string;
+  allFolders: string;
+  openNotebook: string;
+  savedNotice: string;
+}
+
+const id: Translations = {
+  appName: 'Kertas',
+  tagline: 'Buku tulis digital & anotasi PDF lintas perangkat',
+  signInTitle: 'Catatan kertas yang tersinkron di setiap perangkat.',
+  signInSubtitle:
+    'Tulis memakai stylus di iPad atau tablet, beri anotasi pada PDF, ubah tulisan tangan menjadi teks, lalu lanjutkan dari ponsel kapan pun.',
+  signInWithGoogle: 'Masuk dengan Google',
+  signingIn: 'Menghubungkan akun...',
+  signOut: 'Keluar',
+  syncSynced: 'Tersinkronisasi',
+  syncSaving: 'Menyimpan...',
+  syncOffline: 'Luring',
+  syncError: 'Gagal sinkron',
+  installApp: 'Pasang Aplikasi',
+  installOnIOS: 'Pasang di iPhone / iPad',
+  iosInstallTitle: 'Pasang Kertas di iPhone & iPad',
+  iosInstallStep1: 'Ketuk ikon Bagikan pada bilah bawah Safari.',
+  iosInstallStep2: 'Pilih Tambah ke Layar Utama untuk membuka dalam mode penuh.',
+  close: 'Tutup',
+  cancel: 'Batal',
+  save: 'Simpan',
+  create: 'Buat',
+  delete: 'Hapus',
+  rename: 'Ubah Nama',
+  move: 'Pindahkan',
+  confirm: 'Ya, Lanjutkan',
+  navAllDocs: 'Dokumen',
+  navFolders: 'Folder',
+  navFavorites: 'Favorit',
+  navSearch: 'Cari',
+  newNotebook: 'Buku Baru',
+  newFolder: 'Folder Baru',
+  importPdf: 'Impor PDF',
+  importingPdf: 'Membaca halaman PDF...',
+  searchPlaceholder: 'Cari judul buku, folder, teks ketik, atau tulisan tangan...',
+  noSearchResults: 'Tidak ditemukan catatan yang cocok.',
+  emptyLibraryTitle: 'Rak buku masih kosong',
+  emptyLibraryDesc: 'Buat buku catatan baru dengan template pilihan atau impor PDF untuk dicorat-coret.',
+  emptyFavoritesTitle: 'Belum ada favorit',
+  emptyFavoritesDesc: 'Tandai buku penting dengan ikon bintang agar tampil di sini.',
+  emptyFolderTitle: 'Folder belum berisi buku',
+  emptyFolderDesc: 'Buat buku baru atau impor dokumen PDF ke folder ini.',
+  rootLibrary: 'Pustaka Utama',
+  pagesCount: (count) => `${count} hal.`,
+  pdfDocument: 'PDF',
+  notebookDocument: 'Buku',
+  favorite: 'Favoritkan',
+  unfavorite: 'Hapus Favorit',
+  editNotebook: 'Ubah Sampul & Info',
+  deleteNotebookConfirm: 'Hapus buku ini beserta semua halamannya?',
+  deleteFolderConfirm: 'Hapus folder ini? Buku di dalamnya dipindahkan ke Pustaka Utama.',
+  notebookTitleLabel: 'Judul Buku',
+  notebookTitlePlaceholder: 'Misal: Ringkasan Kuliah',
+  folderNameLabel: 'Nama Folder',
+  folderNamePlaceholder: 'Misal: Semester 4, Proyek',
+  folderLabel: 'Folder',
+  noFolder: 'Pustaka Utama',
+  coverLabel: 'Desain Sampul',
+  templateLabel: 'Template Kertas',
+  paperColorLabel: 'Warna Kertas',
+  themeLight: 'Terang',
+  themeDark: 'Gelap',
+  languageSwitch: 'ID / EN',
+  backToLibrary: 'Pustaka',
+  pageLabel: 'Hal.',
+  addPage: 'Tambah Halaman',
+  duplicatePage: 'Duplikat Halaman',
+  deletePage: 'Hapus Halaman',
+  deletePageConfirm: 'Hapus halaman ini secara permanen?',
+  changeTemplate: 'Ubah Template Kertas',
+  bookmarkPage: 'Tandai Halaman',
+  bookmarked: 'Ditandai',
+  bookmarksTitle: 'Halaman Ditandai',
+  noBookmarks: 'Belum ada halaman yang ditandai.',
+  pagesDrawerTitle: 'Halaman',
+  exportTitle: 'Ekspor Catatan',
+  exportCurrentPng: 'Simpan Halaman Ini (PNG)',
+  exportFullPdf: 'Simpan Seluruh Buku (PDF)',
+  exporting: 'Menyiapkan berkas...',
+  toolPen: 'Pena',
+  toolHighlighter: 'Stabilo',
+  toolEraser: 'Penghapus',
+  toolShape: 'Bentuk',
+  toolLasso: 'Lasso',
+  toolText: 'Teks',
+  toolPan: 'Geser',
+  penFountain: 'Fountain',
+  penBallpoint: 'Pulpen',
+  penBrush: 'Kuas',
+  eraserStroke: 'Goresan',
+  eraserPrecision: 'Presisi',
+  clearPage: 'Bersihkan Halaman',
+  clearPageConfirm: 'Bersihkan seluruh coretan, bentuk, dan teks pada halaman ini?',
+  palmRejectionOn: 'Khusus Stylus',
+  palmRejectionOff: 'Sentuh & Stylus',
+  stylusOnlyHint: 'Hanya stylus menggambar; jari menggeser & zoom',
+  undo: 'Urungkan',
+  redo: 'Ulangi',
+  zoomReset: 'Reset Zoom',
+  ocrTitle: 'Tulisan Tangan ke Teks',
+  ocrPageBtn: 'Tulisan → Teks',
+  ocrSelectionBtn: 'Ubah ke Teks',
+  ocrProcessing: 'Mengenali tulisan tangan...',
+  ocrEmpty: 'Tidak ada tulisan tangan yang terdeteksi.',
+  ocrCopy: 'Salin Teks',
+  ocrCopied: 'Tersalin',
+  ocrInsertTextBox: 'Sisipkan ke Kertas',
+  ocrSavedIndex: 'Tersimpan di indeks pencarian',
+  ocrError: 'Gagal mengenali tulisan tangan. Coba lagi.',
+  lassoActions: 'Pilihan Lasso',
+  lassoRecolor: 'Warna',
+  lassoDelete: 'Hapus',
+  lassoToText: 'Ke Teks',
+  lassoHint: 'Lingkari coretan untuk memilih lalu seret untuk memindahkan',
+  textPlaceholder: 'Ketik catatan...',
+  textTapHint: 'Ketuk area kertas untuk menambah kotak teks',
+  searchInBook: 'Cari di Buku',
+  searchInBookPlaceholder: 'Cari teks ketik atau hasil OCR...',
+  noMatchesInBook: 'Tidak ditemukan teks yang cocok di buku ini.',
+  matchedOnPage: (num) => `Halaman ${num}`,
+  templates: {
+    blank: 'Polos',
+    'ruled-wide': 'Garis Lebar',
+    'ruled-narrow': 'Garis Rapat',
+    grid: 'Kotak-kotak',
+    dotted: 'Titik-titik',
+    cornell: 'Cornell',
+    planner: 'Perencana',
+    music: 'Partitur',
+  },
+  paperColors: {
+    white: 'Putih',
+    warm: 'Hangat',
+    dark: 'Gelap',
+  },
+  shapes: {
+    line: 'Garis',
+    arrow: 'Panah',
+    rectangle: 'Persegi',
+    ellipse: 'Lingkaran',
+    triangle: 'Segitiga',
+  },
+  featureStylus: 'Stylus Pen & Palm Rejection',
+  featurePdf: 'Impor & Anotasi PDF',
+  featureOcr: 'Tulisan Tangan ke Teks',
+  featureCloud: 'Sinkronisasi Cloud Real-Time',
+  offlineBanner: 'Sedang luring — Perubahan disimpan lokal dan akan disinkronkan kembali.',
+  sortUpdated: 'Terbaru',
+  sortTitle: 'Judul A–Z',
+  allFolders: 'Semua Folder',
+  openNotebook: 'Buka Buku',
+  savedNotice: 'Tersimpan',
+};
+
+const en: Translations = {
+  appName: 'Kertas',
+  tagline: 'Cross-device digital notebook & PDF annotation',
+  signInTitle: 'Paper-and-ink notes synced across every device.',
+  signInSubtitle:
+    'Write with a stylus on iPad or tablet, mark up PDF files freely, turn handwriting into searchable text, and pick up on your phone.',
+  signInWithGoogle: 'Sign in with Google',
+  signingIn: 'Signing in...',
+  signOut: 'Sign Out',
+  syncSynced: 'Synced',
+  syncSaving: 'Saving...',
+  syncOffline: 'Offline',
+  syncError: 'Sync error',
+  installApp: 'Install App',
+  installOnIOS: 'Install on iOS / iPad',
+  iosInstallTitle: 'Install Kertas on iPhone & iPad',
+  iosInstallStep1: 'Tap the Share icon in the Safari toolbar.',
+  iosInstallStep2: 'Choose Add to Home Screen for full-screen access.',
+  close: 'Close',
+  cancel: 'Cancel',
+  save: 'Save',
+  create: 'Create',
+  delete: 'Delete',
+  rename: 'Rename',
+  move: 'Move',
+  confirm: 'Confirm',
+  navAllDocs: 'Documents',
+  navFolders: 'Folders',
+  navFavorites: 'Favorites',
+  navSearch: 'Search',
+  newNotebook: 'New Notebook',
+  newFolder: 'New Folder',
+  importPdf: 'Import PDF',
+  importingPdf: 'Reading PDF pages...',
+  searchPlaceholder: 'Search titles, folders, typed text, or handwriting...',
+  noSearchResults: 'No matching notes found.',
+  emptyLibraryTitle: 'Your shelf is empty',
+  emptyLibraryDesc: 'Create a notebook with custom paper templates or import a PDF to annotate.',
+  emptyFavoritesTitle: 'No favorites yet',
+  emptyFavoritesDesc: 'Star notebooks to keep them pinned here.',
+  emptyFolderTitle: 'Folder is empty',
+  emptyFolderDesc: 'Create a notebook or import a PDF into this folder.',
+  rootLibrary: 'All Documents',
+  pagesCount: (count) => `${count} ${count === 1 ? 'page' : 'pages'}`,
+  pdfDocument: 'PDF',
+  notebookDocument: 'Notebook',
+  favorite: 'Favorite',
+  unfavorite: 'Remove Favorite',
+  editNotebook: 'Edit Cover & Info',
+  deleteNotebookConfirm: 'Delete this notebook and all its pages?',
+  deleteFolderConfirm: 'Delete this folder? Its notebooks will move to All Documents.',
+  notebookTitleLabel: 'Notebook Title',
+  notebookTitlePlaceholder: 'e.g. Lecture Notes',
+  folderNameLabel: 'Folder Name',
+  folderNamePlaceholder: 'e.g. Term 4, Projects',
+  folderLabel: 'Folder',
+  noFolder: 'All Documents',
+  coverLabel: 'Cover Design',
+  templateLabel: 'Paper Template',
+  paperColorLabel: 'Paper Color',
+  themeLight: 'Light',
+  themeDark: 'Dark',
+  languageSwitch: 'ID / EN',
+  backToLibrary: 'Library',
+  pageLabel: 'Page',
+  addPage: 'Add Page',
+  duplicatePage: 'Duplicate Page',
+  deletePage: 'Delete Page',
+  deletePageConfirm: 'Permanently delete this page?',
+  changeTemplate: 'Change Template',
+  bookmarkPage: 'Bookmark Page',
+  bookmarked: 'Bookmarked',
+  bookmarksTitle: 'Bookmarked Pages',
+  noBookmarks: 'No bookmarked pages yet.',
+  pagesDrawerTitle: 'Pages',
+  exportTitle: 'Export Notes',
+  exportCurrentPng: 'Export Current Page (PNG)',
+  exportFullPdf: 'Export Full Notebook (PDF)',
+  exporting: 'Preparing export...',
+  toolPen: 'Pen',
+  toolHighlighter: 'Highlighter',
+  toolEraser: 'Eraser',
+  toolShape: 'Shapes',
+  toolLasso: 'Lasso',
+  toolText: 'Text',
+  toolPan: 'Pan',
+  penFountain: 'Fountain',
+  penBallpoint: 'Ballpoint',
+  penBrush: 'Brush',
+  eraserStroke: 'Stroke',
+  eraserPrecision: 'Precision',
+  clearPage: 'Clear Page',
+  clearPageConfirm: 'Clear all ink, shapes, and text boxes on this page?',
+  palmRejectionOn: 'Stylus Only',
+  palmRejectionOff: 'Touch & Stylus',
+  stylusOnlyHint: 'Only stylus draws; finger pans & zooms',
+  undo: 'Undo',
+  redo: 'Redo',
+  zoomReset: 'Reset Zoom',
+  ocrTitle: 'Handwriting to Text',
+  ocrPageBtn: 'Handwriting → Text',
+  ocrSelectionBtn: 'Convert to Text',
+  ocrProcessing: 'Recognizing handwriting...',
+  ocrEmpty: 'No legible handwriting detected.',
+  ocrCopy: 'Copy Text',
+  ocrCopied: 'Copied',
+  ocrInsertTextBox: 'Insert on Page',
+  ocrSavedIndex: 'Saved to search index',
+  ocrError: 'Handwriting recognition failed. Try again.',
+  lassoActions: 'Lasso Selection',
+  lassoRecolor: 'Recolor',
+  lassoDelete: 'Delete',
+  lassoToText: 'To Text',
+  lassoHint: 'Circle strokes to select, then drag to move',
+  textPlaceholder: 'Type note...',
+  textTapHint: 'Tap anywhere on the paper to add a text box',
+  searchInBook: 'Find in Book',
+  searchInBookPlaceholder: 'Search typed or OCR text...',
+  noMatchesInBook: 'No matching text in this notebook.',
+  matchedOnPage: (num) => `Page ${num}`,
+  templates: {
+    blank: 'Blank',
+    'ruled-wide': 'Wide Ruled',
+    'ruled-narrow': 'Narrow Ruled',
+    grid: 'Grid',
+    dotted: 'Dotted',
+    cornell: 'Cornell',
+    planner: 'Planner',
+    music: 'Music Staff',
+  },
+  paperColors: {
+    white: 'White',
+    warm: 'Warm',
+    dark: 'Dark',
+  },
+  shapes: {
+    line: 'Line',
+    arrow: 'Arrow',
+    rectangle: 'Rectangle',
+    ellipse: 'Ellipse',
+    triangle: 'Triangle',
+  },
+  featureStylus: 'Stylus Pressure & Palm Rejection',
+  featurePdf: 'PDF Import & Freehand Markup',
+  featureOcr: 'Handwriting-to-Text AI',
+  featureCloud: 'Real-Time Cloud Sync',
+  offlineBanner: 'You are offline — Changes stay cached locally and sync automatically.',
+  sortUpdated: 'Last edited',
+  sortTitle: 'Title A–Z',
+  allFolders: 'All Folders',
+  openNotebook: 'Open Notebook',
+  savedNotice: 'Saved',
+};
+
+export const translations: Record<LanguageCode, Translations> = { id, en };

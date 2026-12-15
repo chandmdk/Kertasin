@@ -1,0 +1,298 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-deny all paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Hardened Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidOptionalId(id) {
+      return id is string && (id.size() == 0 || (id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$')));
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTemplate(t) {
+      return t is string && t.size() <= 32 && t in [
+        'blank', 'ruled-wide', 'ruled-narrow', 'grid', 'dotted', 'cornell', 'planner', 'music'
+      ];
+    }
+
+    function isValidPaperColor(c) {
+      return c is string && c.size() <= 16 && c in ['white', 'warm', 'dark'];
+    }
+
+    function isValidCoverPattern(p) {
+      return p is string && p.size() <= 32 && p in ['solid', 'grid', 'lines', 'dots', 'linen', 'photo'];
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.uid == userId &&
+        data.uid == request.auth.uid &&
+        data.displayName is string && data.displayName.size() <= 120 &&
+        data.email is string && data.email.size() <= 200 &&
+        data.photoURL is string && data.photoURL.size() <= 500 &&
+        data.theme is string && data.theme.size() <= 16 && data.theme in ['light', 'dark'] &&
+        data.language is string && data.language.size() <= 8 && data.language in ['id', 'en'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFolder(data, userId, folderId) {
+      return data.id is string && isValidId(data.id) && data.id == folderId &&
+        data.ownerId is string && isValidId(data.ownerId) &&
+        data.ownerId == userId && data.ownerId == request.auth.uid &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.color is string && data.color.size() >= 1 && data.color.size() <= 24 &&
+        isValidOptionalId(data.parentId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidNotebook(data, userId, notebookId) {
+      return data.id is string && isValidId(data.id) && data.id == notebookId &&
+        data.ownerId is string && isValidId(data.ownerId) &&
+        data.ownerId == userId && data.ownerId == request.auth.uid &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.type is string && data.type.size() <= 16 && data.type in ['notebook', 'pdf'] &&
+        isValidOptionalId(data.folderId) &&
+        data.coverStyle is string && data.coverStyle.size() >= 1 && data.coverStyle.size() <= 40 &&
+        data.coverColor is string && data.coverColor.size() >= 1 && data.coverColor.size() <= 24 &&
+        isValidCoverPattern(data.coverPattern) &&
+        isValidTemplate(data.defaultTemplate) &&
+        isValidPaperColor(data.defaultPaperColor) &&
+        data.isFavorite is bool &&
+        data.pageCount is int && data.pageCount >= 0 && data.pageCount <= 500 &&
+        data.searchPreview is string && data.searchPreview.size() <= 2000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPage(data, userId, notebookId, pageId) {
+      return data.id is string && isValidId(data.id) && data.id == pageId &&
+        data.ownerId is string && isValidId(data.ownerId) &&
+        data.ownerId == userId && data.ownerId == request.auth.uid &&
+        data.notebookId is string && isValidId(data.notebookId) && data.notebookId == notebookId &&
+        data.pageNumber is int && data.pageNumber >= 1 && data.pageNumber <= 500 &&
+        isValidTemplate(data.template) &&
+        isValidPaperColor(data.paperColor) &&
+        data.width is number && data.width >= 300 && data.width <= 3000 &&
+        data.height is number && data.height >= 300 && data.height <= 4000 &&
+        data.bookmarked is bool &&
+        data.strokes is list && data.strokes.size() <= 400 &&
+        (data.strokes.size() == 0 || data.strokes[0] is map) &&
+        data.shapes is list && data.shapes.size() <= 200 &&
+        (data.shapes.size() == 0 || data.shapes[0] is map) &&
+        data.textBoxes is list && data.textBoxes.size() <= 150 &&
+        (data.textBoxes.size() == 0 || data.textBoxes[0] is map) &&
+        data.recognizedText is string && data.recognizedText.size() <= 10000 &&
+        data.pdfBgDataUrl is string && data.pdfBgDataUrl.size() <= 350000 &&
+        data.pdfPageIndex is int && data.pdfPageIndex >= -1 && data.pdfPageIndex <= 500 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // --- Collection: /users/{userId} (PII Isolated to Owner) ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        incoming().keys().hasAll(['uid', 'displayName', 'email', 'photoURL', 'theme', 'language', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'theme', 'language', 'createdAt', 'updatedAt']) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Action: Update Preferences (Theme / Language)
+          incoming().diff(existing()).affectedKeys().hasOnly(['theme', 'language', 'updatedAt']) ||
+          // Action: Sync Profile Info
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'updatedAt'])
+        );
+
+      allow delete: if false;
+
+      // --- Subcollection: /users/{userId}/folders/{folderId} ---
+      match /folders/{folderId} {
+        allow get: if isValidId(userId) && isValidId(folderId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(folderId) &&
+          isOwner(userId) &&
+          incoming().keys().hasAll(['id', 'ownerId', 'name', 'color', 'parentId', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['id', 'ownerId', 'name', 'color', 'parentId', 'createdAt', 'updatedAt']) &&
+          isValidFolder(incoming(), userId, folderId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+
+        allow update: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(folderId) &&
+          isOwner(userId) &&
+          isValidFolder(incoming(), userId, folderId) &&
+          incoming().id == existing().id &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            // Action: Rename or Restyle Folder
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'color', 'parentId', 'updatedAt'])
+          );
+
+        allow delete: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(folderId) &&
+          isOwner(userId) &&
+          existing().ownerId == request.auth.uid;
+      }
+
+      // --- Subcollection: /users/{userId}/notebooks/{notebookId} ---
+      match /notebooks/{notebookId} {
+        allow get: if isValidId(userId) && isValidId(notebookId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(notebookId) &&
+          isOwner(userId) &&
+          incoming().keys().hasAll([
+            'id', 'ownerId', 'title', 'type', 'folderId', 'coverStyle', 'coverColor',
+            'coverPattern', 'defaultTemplate', 'defaultPaperColor', 'isFavorite',
+            'pageCount', 'searchPreview', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'id', 'ownerId', 'title', 'type', 'folderId', 'coverStyle', 'coverColor',
+            'coverPattern', 'defaultTemplate', 'defaultPaperColor', 'isFavorite',
+            'pageCount', 'searchPreview', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidNotebook(incoming(), userId, notebookId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+
+        allow update: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(notebookId) &&
+          isOwner(userId) &&
+          isValidNotebook(incoming(), userId, notebookId) &&
+          incoming().id == existing().id &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().type == existing().type &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            // Action: Edit Notebook Details & Cover
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'folderId', 'coverStyle', 'coverColor', 'coverPattern',
+              'defaultTemplate', 'defaultPaperColor', 'updatedAt'
+            ]) ||
+            // Action: Toggle Favorite
+            incoming().diff(existing()).affectedKeys().hasOnly(['isFavorite', 'updatedAt']) ||
+            // Action: Update Page Count & Search Index
+            incoming().diff(existing()).affectedKeys().hasOnly(['pageCount', 'searchPreview', 'updatedAt'])
+          );
+
+        allow delete: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(notebookId) &&
+          isOwner(userId) &&
+          existing().ownerId == request.auth.uid;
+
+        // --- Subcollection: /users/{userId}/notebooks/{notebookId}/pages/{pageId} ---
+        match /pages/{pageId} {
+          allow get: if isValidId(userId) && isValidId(notebookId) && isValidId(pageId) &&
+            isOwner(userId) && existing().ownerId == request.auth.uid;
+          allow list: if isValidId(userId) && isValidId(notebookId) &&
+            isOwner(userId) && existing().ownerId == request.auth.uid;
+
+          allow create: if isVerified() &&
+            isValidId(userId) &&
+            isValidId(notebookId) &&
+            isValidId(pageId) &&
+            isOwner(userId) &&
+            incoming().keys().hasAll([
+              'id', 'ownerId', 'notebookId', 'pageNumber', 'template', 'paperColor',
+              'width', 'height', 'bookmarked', 'strokes', 'shapes', 'textBoxes',
+              'recognizedText', 'pdfBgDataUrl', 'pdfPageIndex', 'createdAt', 'updatedAt'
+            ]) &&
+            incoming().keys().hasOnly([
+              'id', 'ownerId', 'notebookId', 'pageNumber', 'template', 'paperColor',
+              'width', 'height', 'bookmarked', 'strokes', 'shapes', 'textBoxes',
+              'recognizedText', 'pdfBgDataUrl', 'pdfPageIndex', 'createdAt', 'updatedAt'
+            ]) &&
+            isValidPage(incoming(), userId, notebookId, pageId) &&
+            incoming().createdAt == request.time &&
+            incoming().updatedAt == request.time &&
+            // Master Gate: Parent notebook must exist (supports atomic batch creation)
+            getAfter(/databases/$(database)/documents/users/$(userId)/notebooks/$(notebookId)).data.ownerId == request.auth.uid;
+
+          allow update: if isVerified() &&
+            isValidId(userId) &&
+            isValidId(notebookId) &&
+            isValidId(pageId) &&
+            isOwner(userId) &&
+            isValidPage(incoming(), userId, notebookId, pageId) &&
+            incoming().id == existing().id &&
+            incoming().ownerId == existing().ownerId &&
+            incoming().notebookId == existing().notebookId &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            // Master Gate: Parent notebook must still belong to user
+            get(/databases/$(database)/documents/users/$(userId)/notebooks/$(notebookId)).data.ownerId == request.auth.uid && (
+              // Action: Save Canvas Annotations & OCR Text
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'strokes', 'shapes', 'textBoxes', 'recognizedText', 'updatedAt'
+              ]) ||
+              // Action: Change Page Template / Paper Color
+              incoming().diff(existing()).affectedKeys().hasOnly(['template', 'paperColor', 'updatedAt']) ||
+              // Action: Toggle Page Bookmark
+              incoming().diff(existing()).affectedKeys().hasOnly(['bookmarked', 'updatedAt']) ||
+              // Action: Reorder Page Number
+              incoming().diff(existing()).affectedKeys().hasOnly(['pageNumber', 'updatedAt'])
+            );
+
+          allow delete: if isVerified() &&
+            isValidId(userId) &&
+            isValidId(notebookId) &&
+            isValidId(pageId) &&
+            isOwner(userId) &&
+            existing().ownerId == request.auth.uid;
+        }
+      }
+    }
+  }
+}
