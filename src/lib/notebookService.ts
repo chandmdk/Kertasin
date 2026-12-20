@@ -462,7 +462,10 @@ export async function toggleNotebookFavorite(
 }
 
 export async function deleteNotebook(uid: string, notebookId: string): Promise<void> {
-  const path = `users/${uid}/notebooks/${notebookId}`;
+  const notebookPath = `users/${uid}/notebooks/${notebookId}`;
+  const pagesPath = `${notebookPath}/pages`;
+
+  let pageDocs: Awaited<ReturnType<typeof getDocs>>['docs'] = [];
   try {
     const pagesSnap = await getDocs(
       query(
@@ -471,13 +474,28 @@ export async function deleteNotebook(uid: string, notebookId: string): Promise<v
         limit(200),
       ),
     );
-    for (const pageDoc of pagesSnap.docs) {
-      await deletePdfPageAsset(`${notebookId}_${pageDoc.id}`);
-      await deleteDoc(pageDoc.ref);
+    pageDocs = pagesSnap.docs;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, pagesPath);
+  }
+
+  try {
+    // Delete pages in batches of 100 while cleaning up local IndexedDB HD caches
+    const BATCH_SIZE = 100;
+    for (let start = 0; start < pageDocs.length; start += BATCH_SIZE) {
+      const chunk = pageDocs.slice(start, start + BATCH_SIZE);
+      const batch = writeBatch(db);
+      const cacheCleanups: Promise<void>[] = [];
+      for (const pageDoc of chunk) {
+        cacheCleanups.push(deletePdfPageAsset(`${notebookId}_${pageDoc.id}`));
+        batch.delete(pageDoc.ref);
+      }
+      await Promise.all([batch.commit(), ...cacheCleanups]);
     }
+
     await deleteDoc(doc(db, 'users', uid, 'notebooks', notebookId));
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
+    handleFirestoreError(error, OperationType.DELETE, notebookPath);
   }
 }
 
