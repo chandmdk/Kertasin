@@ -105,6 +105,8 @@ service cloud.firestore {
         data.width is number && data.width >= 300 && data.width <= 3000 &&
         data.height is number && data.height >= 300 && data.height <= 4000 &&
         data.bookmarked is bool &&
+        (!('rotation' in data) || (data.rotation is int && data.rotation in [0, 90, 180, 270])) &&
+        (!('outlineTitle' in data) || (data.outlineTitle is string && data.outlineTitle.size() <= 120)) &&
         data.strokes is list && data.strokes.size() <= 400 &&
         (data.strokes.size() == 0 || data.strokes[0] is map) &&
         data.shapes is list && data.shapes.size() <= 200 &&
@@ -256,7 +258,7 @@ service cloud.firestore {
             ]) &&
             incoming().keys().hasOnly([
               'id', 'ownerId', 'notebookId', 'pageNumber', 'template', 'paperColor',
-              'width', 'height', 'bookmarked', 'strokes', 'shapes', 'textBoxes',
+              'width', 'height', 'bookmarked', 'rotation', 'outlineTitle', 'strokes', 'shapes', 'textBoxes',
               'tapes', 'stickyNotes', 'images',
               'recognizedText', 'pdfBgDataUrl', 'pdfPageIndex', 'createdAt', 'updatedAt'
             ]) &&
@@ -287,6 +289,8 @@ service cloud.firestore {
               incoming().diff(existing()).affectedKeys().hasOnly(['template', 'paperColor', 'updatedAt']) ||
               // Action: Toggle Page Bookmark
               incoming().diff(existing()).affectedKeys().hasOnly(['bookmarked', 'updatedAt']) ||
+              // Action: Update Page Rotation or Outline Title
+              incoming().diff(existing()).affectedKeys().hasOnly(['rotation', 'outlineTitle', 'updatedAt']) ||
               // Action: Reorder Page Number
               incoming().diff(existing()).affectedKeys().hasOnly(['pageNumber', 'updatedAt'])
             );

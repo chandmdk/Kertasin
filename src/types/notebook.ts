@@ -146,6 +146,27 @@ export interface NotebookItem {
   updatedAt?: unknown;
 }
 
+export type PageRotation = 0 | 90 | 180 | 270;
+export type ScrollDirection = 'vertical' | 'horizontal';
+
+export type CustomizableToolId =
+  | 'lasso'
+  | 'pen'
+  | 'highlighter'
+  | 'eraser'
+  | 'shape'
+  | 'tape'
+  | 'text'
+  | 'sticky'
+  | 'image'
+  | 'pan'
+  | 'palmRejection';
+
+export interface ToolbarItemConfig {
+  id: CustomizableToolId;
+  visible: boolean;
+}
+
 export interface NotebookPage {
   id: string;
   ownerId: string;
@@ -156,6 +177,8 @@ export interface NotebookPage {
   width: number;
   height: number;
   bookmarked: boolean;
+  rotation?: PageRotation;
+  outlineTitle?: string;
   strokes: StrokeData[];
   shapes: ShapeData[];
   textBoxes: TextBoxData[];
@@ -178,6 +201,7 @@ export const BLUEPRINT_LIMITS = {
   MAX_PHOTO_URL: 500,
   MAX_FOLDER_NAME: 80,
   MAX_TITLE: 120,
+  MAX_OUTLINE_TITLE: 120,
   MAX_SEARCH_PREVIEW: 2000,
   MAX_STROKES: 400,
   MAX_SHAPES: 200,

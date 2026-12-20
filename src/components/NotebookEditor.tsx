@@ -2,14 +2,13 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
   Bookmark,
+  BookOpen,
   BoxSelect,
   ChevronDown,
-  CopyPlus,
   Eraser,
   Eye,
   EyeOff,
   FileDown,
-  FileSpreadsheet,
   Hand,
   HandMetal,
   Highlighter,
@@ -18,14 +17,14 @@ import {
   Lasso,
   LayoutGrid,
   Loader2,
-  Moon,
   MoreHorizontal,
+  Pencil,
   PenTool,
   Plus,
   Search,
+  Share,
   Sparkles,
   StickyNote,
-  Sun,
   Trash2,
   Type,
   X,
@@ -37,13 +36,26 @@ import { PageThumbnail } from './PageThumbnail';
 import { TemplatePickerSheet } from './TemplatePickerSheet';
 import { OcrResultModal } from './OcrResultModal';
 import { ConfirmDialog } from './ConfirmDialog';
+import { EditorMoreMenu } from './EditorMoreMenu';
+import {
+  DeleteSpecificItemsModal,
+  DocumentInfoModal,
+  GoToPageModal,
+  OutlineTitleModal,
+  RenameDocumentModal,
+  ToolbarCustomizationModal,
+  type SpecificDeleteSelection,
+} from './EditorActionModals';
 import {
   addNotebookPage,
   deleteNotebookPage,
   makeSafeId,
+  renameNotebook,
   savePageContent,
   subscribePages,
   togglePageBookmark,
+  updatePageOutlineTitle,
+  updatePageRotation,
   updatePageTemplate,
 } from '../lib/notebookService';
 import { renderStrokesForOcr } from '../lib/paperTemplates';
@@ -52,20 +64,24 @@ import { exportNotebookAsPdf, exportPageAsPng } from '../lib/pdfUtils';
 import type { Translations } from '../i18n/translations';
 import {
   BLUEPRINT_LIMITS,
+  type CustomizableToolId,
   type LanguageCode,
   type LassoFilter,
   type LassoMode,
   type NotebookItem,
   type NotebookPage,
   type PageImageData,
+  type PageRotation,
   type PaperColor,
   type PaperTemplate,
   type PenStyle,
+  type ScrollDirection,
   type ShapeKind,
   type StrokeData,
   type TapePattern,
   type TextBoxData,
   type ThemeMode,
+  type ToolbarItemConfig,
   type ToolType,
 } from '../types/notebook';
 
@@ -93,6 +109,83 @@ const DEFAULT_LASSO_FILTER: LassoFilter = {
   tapes: true,
   stickyNotes: true,
 };
+
+const DEFAULT_TOOLBAR_CONFIG: ToolbarItemConfig[] = [
+  { id: 'lasso', visible: true },
+  { id: 'pen', visible: true },
+  { id: 'highlighter', visible: true },
+  { id: 'eraser', visible: true },
+  { id: 'shape', visible: true },
+  { id: 'tape', visible: true },
+  { id: 'text', visible: true },
+  { id: 'sticky', visible: true },
+  { id: 'image', visible: true },
+  { id: 'pan', visible: true },
+  { id: 'palmRejection', visible: true },
+];
+
+interface CopiedPageData {
+  template: PaperTemplate;
+  paperColor: PaperColor;
+  width: number;
+  height: number;
+  rotation: PageRotation;
+  outlineTitle: string;
+  snapshot: PageContentSnapshot;
+  recognizedText: string;
+  pdfBgDataUrl: string;
+  pdfPageIndex: number;
+}
+
+function loadScrollDirection(): ScrollDirection {
+  try {
+    return localStorage.getItem('kertas-scroll-dir') === 'horizontal' ? 'horizontal' : 'vertical';
+  } catch {
+    return 'vertical';
+  }
+}
+
+function loadBoolPref(key: string, fallback: boolean): boolean {
+  try {
+    const val = localStorage.getItem(key);
+    if (val === 'true') return true;
+    if (val === 'false') return false;
+    return fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function loadToolbarConfig(): ToolbarItemConfig[] {
+  try {
+    const raw = localStorage.getItem('kertas-toolbar-config');
+    if (!raw) return DEFAULT_TOOLBAR_CONFIG;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return DEFAULT_TOOLBAR_CONFIG;
+    const validIds = new Set<CustomizableToolId>(DEFAULT_TOOLBAR_CONFIG.map((c) => c.id));
+    const seen = new Set<CustomizableToolId>();
+    const result: ToolbarItemConfig[] = [];
+    for (const item of parsed) {
+      if (
+        item &&
+        typeof item === 'object' &&
+        'id' in item &&
+        validIds.has((item as ToolbarItemConfig).id) &&
+        !seen.has((item as ToolbarItemConfig).id)
+      ) {
+        const id = (item as ToolbarItemConfig).id;
+        seen.add(id);
+        result.push({ id, visible: Boolean((item as ToolbarItemConfig).visible) });
+      }
+    }
+    for (const def of DEFAULT_TOOLBAR_CONFIG) {
+      if (!seen.has(def.id)) result.push(def);
+    }
+    return result.some((r) => r.visible) ? result : DEFAULT_TOOLBAR_CONFIG;
+  } catch {
+    return DEFAULT_TOOLBAR_CONFIG;
+  }
+}
 
 /** Pure geometric SVG symbols for the Shape tool (zero text labels) */
 const ShapeSymbol: React.FC<{ kind: ShapeKind; className?: string }> = ({
@@ -228,15 +321,34 @@ export const NotebookEditor: React.FC<Props> = ({
   const [zoom, setZoom] = useState<number>(1);
   const initializedZoomRef = useRef(false);
 
+  // Editor mode & persisted preferences
+  const [readOnly, setReadOnly] = useState(false);
+  const [scrollDirection, setScrollDirection] = useState<ScrollDirection>(loadScrollDirection);
+  const [alignObjects, setAlignObjects] = useState<boolean>(() =>
+    loadBoolPref('kertas-align-objects', true),
+  );
+  const [showStickyNotes, setShowStickyNotes] = useState<boolean>(() =>
+    loadBoolPref('kertas-show-stickies', true),
+  );
+  const [toolbarConfig, setToolbarConfig] = useState<ToolbarItemConfig[]>(loadToolbarConfig);
+  const [copiedPage, setCopiedPage] = useState<CopiedPageData | null>(null);
+
   // Popovers, drawers & modals
   const [openPopover, setOpenPopover] = useState<
     null | 'lasso' | 'pen' | 'highlighter' | 'eraser' | 'shape' | 'tape' | 'sticky'
   >(null);
   const [pagesDrawerOpen, setPagesDrawerOpen] = useState(false);
-  const [drawerTab, setDrawerTab] = useState<'all' | 'bookmarks'>('all');
+  const [drawerTab, setDrawerTab] = useState<'all' | 'outline' | 'bookmarks'>('all');
   const [searchDrawerOpen, setSearchDrawerOpen] = useState(false);
   const [bookSearchQuery, setBookSearchQuery] = useState('');
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [docInfoOpen, setDocInfoOpen] = useState(false);
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [outlineTargetPage, setOutlineTargetPage] = useState<NotebookPage | null>(null);
+  const [goToPageOpen, setGoToPageOpen] = useState(false);
+  const [deleteSpecificOpen, setDeleteSpecificOpen] = useState(false);
+  const [toolbarCustomOpen, setToolbarCustomOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [insertingImage, setInsertingImage] = useState(false);
   const [templateSheet, setTemplateSheet] = useState<{ open: boolean; mode: 'change' | 'add' }>({
@@ -245,6 +357,43 @@ export const NotebookEditor: React.FC<Props> = ({
   });
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [confirmDeletePage, setConfirmDeletePage] = useState<NotebookPage | null>(null);
+
+  // Persist editor preferences safely
+  useEffect(() => {
+    try {
+      localStorage.setItem('kertas-scroll-dir', scrollDirection);
+    } catch {
+      // ignore storage errors
+    }
+  }, [scrollDirection]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('kertas-align-objects', String(alignObjects));
+    } catch {
+      // ignore storage errors
+    }
+  }, [alignObjects]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('kertas-show-stickies', String(showStickyNotes));
+    } catch {
+      // ignore storage errors
+    }
+  }, [showStickyNotes]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('kertas-toolbar-config', JSON.stringify(toolbarConfig));
+    } catch {
+      // ignore storage errors
+    }
+  }, [toolbarConfig]);
+
+  useEffect(() => {
+    if (readOnly) setOpenPopover(null);
+  }, [readOnly]);
 
   // OCR modal state
   const [ocrState, setOcrState] = useState<{
@@ -473,6 +622,7 @@ export const NotebookEditor: React.FC<Props> = ({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (
+        readOnly ||
         document.activeElement?.tagName === 'TEXTAREA' ||
         document.activeElement?.tagName === 'INPUT'
       ) {
@@ -486,7 +636,7 @@ export const NotebookEditor: React.FC<Props> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleUndo, handleRedo]);
+  }, [readOnly, handleUndo, handleRedo]);
 
   const jumpToPage = useCallback((pageId: string) => {
     setActivePageId(pageId);
@@ -518,15 +668,18 @@ export const NotebookEditor: React.FC<Props> = ({
   const handleDuplicatePage = async () => {
     if (!activePage) return;
     await flushAllPendingSaves();
+    const insertNumber = activePage.pageNumber + 1;
     const dup = await addNotebookPage(
       user.uid,
       notebook.id,
       {
-        pageNumber: pages.length + 1,
+        pageNumber: insertNumber,
         template: activePage.template,
         paperColor: activePage.paperColor,
         width: activePage.width,
         height: activePage.height,
+        rotation: activePage.rotation ?? 0,
+        outlineTitle: activePage.outlineTitle ?? '',
         strokes: activePage.strokes,
         shapes: activePage.shapes,
         textBoxes: activePage.textBoxes,
@@ -538,8 +691,92 @@ export const NotebookEditor: React.FC<Props> = ({
         pdfPageIndex: activePage.pdfPageIndex,
       },
       pages.length + 1,
+      mergedPages,
     );
-    setTimeout(() => jumpToPage(dup.id), 120);
+    setTimeout(() => jumpToPage(dup.id), 140);
+  };
+
+  const handleCopyPage = () => {
+    if (!activePage) return;
+    setCopiedPage({
+      template: activePage.template,
+      paperColor: activePage.paperColor,
+      width: activePage.width,
+      height: activePage.height,
+      rotation: activePage.rotation ?? 0,
+      outlineTitle: activePage.outlineTitle ?? '',
+      snapshot: snapshotFromPage(activePage),
+      recognizedText: activePage.recognizedText,
+      pdfBgDataUrl: activePage.pdfBgDataUrl,
+      pdfPageIndex: activePage.pdfPageIndex,
+    });
+    showTransientNotice(t.pageCopiedNotice);
+  };
+
+  const handlePastePage = async () => {
+    if (!activePage || !copiedPage) return;
+    await flushAllPendingSaves();
+    const insertNumber = activePage.pageNumber + 1;
+    const pasted = await addNotebookPage(
+      user.uid,
+      notebook.id,
+      {
+        pageNumber: insertNumber,
+        template: copiedPage.template,
+        paperColor: copiedPage.paperColor,
+        width: copiedPage.width,
+        height: copiedPage.height,
+        rotation: copiedPage.rotation,
+        outlineTitle: copiedPage.outlineTitle,
+        strokes: copiedPage.snapshot.strokes,
+        shapes: copiedPage.snapshot.shapes,
+        textBoxes: copiedPage.snapshot.textBoxes,
+        tapes: copiedPage.snapshot.tapes,
+        stickyNotes: copiedPage.snapshot.stickyNotes,
+        images: copiedPage.snapshot.images,
+        recognizedText: copiedPage.recognizedText,
+        pdfBgDataUrl: copiedPage.pdfBgDataUrl,
+        pdfPageIndex: copiedPage.pdfPageIndex,
+      },
+      pages.length + 1,
+      mergedPages,
+    );
+    showTransientNotice(t.pagePastedNotice);
+    setTimeout(() => jumpToPage(pasted.id), 140);
+  };
+
+  const handleRenameNotebook = async (nextTitle: string) => {
+    await renameNotebook(user.uid, notebook.id, nextTitle);
+    showTransientNotice(t.savedNotice);
+  };
+
+  const handleRotatePage = async (nextRotation: PageRotation) => {
+    if (!activePage) return;
+    await updatePageRotation(user.uid, notebook.id, activePage.id, nextRotation);
+  };
+
+  const handleSaveOutlineTitle = async (pageId: string, nextOutlineTitle: string) => {
+    await updatePageOutlineTitle(user.uid, notebook.id, pageId, nextOutlineTitle);
+    showTransientNotice(t.savedNotice);
+  };
+
+  const handleGoToPage = (pageNum: number) => {
+    const target =
+      mergedPages.find((p) => p.pageNumber === pageNum) || mergedPages[pageNum - 1];
+    if (target) jumpToPage(target.id);
+  };
+
+  const handleDeleteSpecificItems = (sel: SpecificDeleteSelection) => {
+    if (!activePage) return;
+    const snap = snapshotFromPage(activePage);
+    handleCommitChange(activePage.id, {
+      strokes: sel.strokes ? [] : snap.strokes,
+      shapes: sel.shapes ? [] : snap.shapes,
+      textBoxes: sel.textBoxes ? [] : snap.textBoxes,
+      tapes: sel.tapes ? [] : snap.tapes,
+      stickyNotes: sel.stickyNotes ? [] : snap.stickyNotes,
+      images: sel.images ? [] : snap.images,
+    });
   };
 
   const handleChangeTemplate = async (template: PaperTemplate, paperColor: PaperColor) => {
@@ -671,6 +908,7 @@ export const NotebookEditor: React.FC<Props> = ({
 
   const handleExportPng = async () => {
     if (!activePage) return;
+    setExportMenuOpen(false);
     setMoreMenuOpen(false);
     setExporting(true);
     try {
@@ -683,6 +921,7 @@ export const NotebookEditor: React.FC<Props> = ({
 
   const handleExportPdf = async () => {
     if (mergedPages.length === 0) return;
+    setExportMenuOpen(false);
     setMoreMenuOpen(false);
     setExporting(true);
     try {
@@ -716,6 +955,11 @@ export const NotebookEditor: React.FC<Props> = ({
       .filter((m): m is { page: NotebookPage; snippet: string } => m !== null);
   }, [mergedPages, bookSearchQuery]);
 
+  const outlinePages = useMemo(
+    () => mergedPages.filter((p) => (p.outlineTitle || '').trim().length > 0),
+    [mergedPages],
+  );
+
   const drawerPages = useMemo(
     () => (drawerTab === 'bookmarks' ? mergedPages.filter((p) => p.bookmarked) : mergedPages),
     [mergedPages, drawerTab],
@@ -730,6 +974,225 @@ export const NotebookEditor: React.FC<Props> = ({
     } else {
       setTool(nextTool);
       setOpenPopover(null);
+    }
+  };
+
+  const renderToolbarItem = (id: CustomizableToolId) => {
+    switch (id) {
+      case 'lasso':
+        return (
+          <button
+            key={id}
+            type="button"
+            onClick={() => handleSelectTool('lasso', 'lasso')}
+            title={t.toolLasso}
+            aria-label={t.toolLasso}
+            className={`min-h-[40px] px-2 rounded-xl inline-flex items-center justify-center gap-0.5 transition-colors ${
+              tool === 'lasso'
+                ? 'bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917] shadow-xs'
+                : 'text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522]'
+            }`}
+          >
+            {lassoMode === 'rectangular' ? (
+              <BoxSelect className="w-4 h-4" />
+            ) : (
+              <Lasso className="w-4 h-4" />
+            )}
+            <ChevronDown className="w-3 h-3 opacity-75" />
+          </button>
+        );
+      case 'pen':
+        return (
+          <button
+            key={id}
+            type="button"
+            onClick={() => handleSelectTool('pen', 'pen')}
+            title={t.toolPen}
+            aria-label={t.toolPen}
+            className={`relative min-h-[40px] px-2 rounded-xl inline-flex items-center justify-center gap-0.5 transition-colors ${
+              tool === 'pen'
+                ? 'bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917] shadow-xs'
+                : 'text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522]'
+            }`}
+          >
+            <PenTool className="w-4 h-4" />
+            <span
+              className="w-2 h-2 rounded-full border border-black/25 shrink-0"
+              style={{ backgroundColor: inkColor }}
+            />
+            <ChevronDown className="w-3 h-3 opacity-75" />
+          </button>
+        );
+      case 'highlighter':
+        return (
+          <button
+            key={id}
+            type="button"
+            onClick={() => handleSelectTool('highlighter', 'highlighter')}
+            title={t.toolHighlighter}
+            aria-label={t.toolHighlighter}
+            className={`min-h-[40px] px-2 rounded-xl inline-flex items-center justify-center gap-0.5 transition-colors ${
+              tool === 'highlighter'
+                ? 'bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917] shadow-xs'
+                : 'text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522]'
+            }`}
+          >
+            <Highlighter className="w-4 h-4" />
+            <span
+              className="w-2 h-2 rounded-full border border-black/20 shrink-0"
+              style={{ backgroundColor: highlighterColor }}
+            />
+            <ChevronDown className="w-3 h-3 opacity-75" />
+          </button>
+        );
+      case 'eraser':
+        return (
+          <button
+            key={id}
+            type="button"
+            onClick={() => handleSelectTool('eraser', 'eraser')}
+            title={t.toolEraser}
+            aria-label={t.toolEraser}
+            className={`min-h-[40px] px-2 rounded-xl inline-flex items-center justify-center gap-0.5 transition-colors ${
+              tool === 'eraser'
+                ? 'bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917] shadow-xs'
+                : 'text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522]'
+            }`}
+          >
+            <Eraser className="w-4 h-4" />
+            <ChevronDown className="w-3 h-3 opacity-75" />
+          </button>
+        );
+      case 'shape':
+        /* Shape — STRICTLY SYMBOL ONLY (no text!) */
+        return (
+          <button
+            key={id}
+            type="button"
+            onClick={() => handleSelectTool('shape', 'shape')}
+            title={t.shapes[shapeKind]}
+            aria-label={t.shapes[shapeKind]}
+            className={`min-h-[40px] px-2 rounded-xl inline-flex items-center justify-center gap-0.5 transition-colors ${
+              tool === 'shape'
+                ? 'bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917] shadow-xs'
+                : 'text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522]'
+            }`}
+          >
+            <ShapeSymbol kind={shapeKind} className="w-4 h-4" />
+            <ChevronDown className="w-3 h-3 opacity-75" />
+          </button>
+        );
+      case 'tape':
+        return (
+          <button
+            key={id}
+            type="button"
+            onClick={() => handleSelectTool('tape', 'tape')}
+            title={t.toolTape}
+            aria-label={t.toolTape}
+            className={`min-h-[40px] px-2 rounded-xl inline-flex items-center justify-center gap-0.5 transition-colors ${
+              tool === 'tape'
+                ? 'bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917] shadow-xs'
+                : 'text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522]'
+            }`}
+          >
+            <StudyTapeIcon className="w-4 h-4" />
+            <span
+              className="w-2 h-2 rounded-full border border-black/20 shrink-0"
+              style={{ backgroundColor: tapeColor }}
+            />
+            <ChevronDown className="w-3 h-3 opacity-75" />
+          </button>
+        );
+      case 'text':
+        return (
+          <button
+            key={id}
+            type="button"
+            onClick={() => handleSelectTool('text')}
+            title={t.toolText}
+            aria-label={t.toolText}
+            className={`min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center transition-colors ${
+              tool === 'text'
+                ? 'bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917] shadow-xs'
+                : 'text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522]'
+            }`}
+          >
+            <Type className="w-4 h-4" />
+          </button>
+        );
+      case 'sticky':
+        return (
+          <button
+            key={id}
+            type="button"
+            onClick={() => handleSelectTool('sticky', 'sticky')}
+            title={t.toolSticky}
+            aria-label={t.toolSticky}
+            className={`min-h-[40px] px-2 rounded-xl inline-flex items-center justify-center gap-0.5 transition-colors ${
+              tool === 'sticky'
+                ? 'bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917] shadow-xs'
+                : 'text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522]'
+            }`}
+          >
+            <StickyNote className="w-4 h-4" />
+            <span
+              className="w-2 h-2 rounded-full border border-black/20 shrink-0"
+              style={{ backgroundColor: stickyColor }}
+            />
+            <ChevronDown className="w-3 h-3 opacity-75" />
+          </button>
+        );
+      case 'image':
+        return (
+          <label
+            key={id}
+            htmlFor="kertas-insert-image-input"
+            title={t.toolImage}
+            aria-label={t.toolImage}
+            className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522] cursor-pointer transition-colors"
+          >
+            {insertingImage ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <ImagePlus className="w-4 h-4" />
+            )}
+          </label>
+        );
+      case 'pan':
+        return (
+          <button
+            key={id}
+            type="button"
+            onClick={() => handleSelectTool('pan')}
+            title={t.toolPan}
+            aria-label={t.toolPan}
+            className={`min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center transition-colors ${
+              tool === 'pan'
+                ? 'bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917] shadow-xs'
+                : 'text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522]'
+            }`}
+          >
+            <Hand className="w-4 h-4" />
+          </button>
+        );
+      case 'palmRejection':
+        return (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setPalmRejection((v) => !v)}
+            title={palmRejection ? t.palmRejectionOn : t.palmRejectionOff}
+            aria-label={t.stylusOnlyHint}
+            className={`min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center transition-colors ${
+              palmRejection
+                ? 'bg-[#1F4E46]/15 dark:bg-[#52A696]/20 text-[#1F4E46] dark:text-[#78C7B8]'
+                : 'text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522]'
+            }`}
+          >
+            <HandMetal className="w-4 h-4" />
+          </button>
+        );
     }
   };
 
@@ -818,26 +1281,33 @@ export const NotebookEditor: React.FC<Props> = ({
                 <Plus className="w-4 h-4" />
               </button>
 
-              {/* Export & More Menu */}
+              {/* Dedicated Export / Share Menu (1-tap PNG / PDF) */}
               <div className="relative">
                 <button
                   type="button"
-                  onClick={() => setMoreMenuOpen((v) => !v)}
+                  onClick={() => {
+                    setExportMenuOpen((v) => !v);
+                    setMoreMenuOpen(false);
+                  }}
                   disabled={exporting}
                   title={t.exportTitle}
                   aria-label={t.exportTitle}
-                  className="min-h-[36px] min-w-[36px] rounded-xl flex items-center justify-center text-[#5A564D] dark:text-[#B5B0A4] hover:bg-[#EFEBE2] dark:hover:bg-[#272522]"
+                  className={`min-h-[36px] min-w-[36px] rounded-xl flex items-center justify-center transition-colors ${
+                    exportMenuOpen
+                      ? 'text-[#1F4E46] dark:text-[#52A696] bg-[#1F4E46]/10 dark:bg-[#52A696]/15'
+                      : 'text-[#5A564D] dark:text-[#B5B0A4] hover:bg-[#EFEBE2] dark:hover:bg-[#272522]'
+                  }`}
                 >
                   {exporting ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
                   ) : (
-                    <MoreHorizontal className="w-4 h-4" />
+                    <Share className="w-4 h-4" />
                   )}
                 </button>
-                {moreMenuOpen && (
+                {exportMenuOpen && (
                   <>
-                    <div className="fixed inset-0 z-30" onClick={() => setMoreMenuOpen(false)} />
-                    <div className="absolute right-0 top-10 z-40 w-56 rounded-2xl border border-[#E4E0D6] dark:border-[#2E2C28] bg-[#FDFCF9] dark:bg-[#1E1D1B] shadow-xl py-1.5 text-sm">
+                    <div className="fixed inset-0 z-30" onClick={() => setExportMenuOpen(false)} />
+                    <div className="absolute right-0 top-10 z-40 w-56 rounded-2xl border border-[#DED9CD] dark:border-[#2E2C28] bg-[#FDFCF9] dark:bg-[#1E1D1B] shadow-2xl py-1.5 text-sm">
                       <button
                         type="button"
                         onClick={() => void handleExportPng()}
@@ -854,58 +1324,90 @@ export const NotebookEditor: React.FC<Props> = ({
                         <FileDown className="w-4 h-4 text-[#1F4E46] dark:text-[#52A696]" />
                         <span>{t.exportFullPdf}</span>
                       </button>
-                      <div className="my-1 border-t border-[#EAE6DC] dark:border-[#2E2C28]" />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMoreMenuOpen(false);
-                          setTemplateSheet({ open: true, mode: 'change' });
-                        }}
-                        className="w-full px-3.5 py-2.5 text-left flex items-center gap-2.5 hover:bg-[#F2EFE7] dark:hover:bg-[#2A2825]"
-                      >
-                        <FileSpreadsheet className="w-4 h-4 text-[#666258]" />
-                        <span>{t.changeTemplate}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMoreMenuOpen(false);
-                          void handleDuplicatePage();
-                        }}
-                        className="w-full px-3.5 py-2.5 text-left flex items-center gap-2.5 hover:bg-[#F2EFE7] dark:hover:bg-[#2A2825]"
-                      >
-                        <CopyPlus className="w-4 h-4 text-[#666258]" />
-                        <span>{t.duplicatePage}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMoreMenuOpen(false);
-                          onToggleTheme();
-                        }}
-                        className="w-full px-3.5 py-2.5 text-left flex items-center gap-2.5 hover:bg-[#F2EFE7] dark:hover:bg-[#2A2825]"
-                      >
-                        {theme === 'dark' ? (
-                          <Sun className="w-4 h-4 text-[#666258]" />
-                        ) : (
-                          <Moon className="w-4 h-4 text-[#666258]" />
-                        )}
-                        <span>{theme === 'dark' ? t.themeLight : t.themeDark}</span>
-                      </button>
                     </div>
                   </>
                 )}
+              </div>
+
+              {/* GoodNotes-Style More (...) Document & Page Menu */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreMenuOpen((v) => !v);
+                    setExportMenuOpen(false);
+                  }}
+                  title={t.settingsSection}
+                  aria-label={t.settingsSection}
+                  className={`min-h-[36px] min-w-[36px] rounded-xl flex items-center justify-center transition-colors ${
+                    moreMenuOpen
+                      ? 'text-[#1F4E46] dark:text-[#52A696] bg-[#1F4E46]/10 dark:bg-[#52A696]/15'
+                      : 'text-[#5A564D] dark:text-[#B5B0A4] hover:bg-[#EFEBE2] dark:hover:bg-[#272522]'
+                  }`}
+                >
+                  <MoreHorizontal className="w-4 h-4" />
+                </button>
+                <EditorMoreMenu
+                  open={moreMenuOpen}
+                  notebookTitle={notebook.title}
+                  currentPageNumber={currentIdx + 1}
+                  totalPages={mergedPages.length}
+                  isBookmarked={Boolean(activePage.bookmarked)}
+                  hasOutlineTitle={Boolean((activePage.outlineTitle || '').trim())}
+                  currentRotation={activePage.rotation ?? 0}
+                  canDeletePage={mergedPages.length > 1}
+                  hasCopiedPage={Boolean(copiedPage)}
+                  readOnly={readOnly}
+                  alignObjects={alignObjects}
+                  showStickyNotes={showStickyNotes}
+                  scrollDirection={scrollDirection}
+                  theme={theme}
+                  t={t}
+                  onClose={() => setMoreMenuOpen(false)}
+                  onOpenSearch={() => {
+                    setSearchDrawerOpen(true);
+                    setPagesDrawerOpen(false);
+                  }}
+                  onToggleReadOnly={() => setReadOnly((v) => !v)}
+                  onOpenDocumentInfo={() => setDocInfoOpen(true)}
+                  onOpenRename={() => setRenameOpen(true)}
+                  onToggleBookmark={() => void handleToggleBookmark()}
+                  onCopyPage={handleCopyPage}
+                  onPastePage={() => void handlePastePage()}
+                  onDuplicatePage={() => void handleDuplicatePage()}
+                  onRotatePage={(rot) => void handleRotatePage(rot)}
+                  onOpenOutlineModal={() => setOutlineTargetPage(activePage)}
+                  onOpenChangeTemplate={() => setTemplateSheet({ open: true, mode: 'change' })}
+                  onOpenGoToPage={() => setGoToPageOpen(true)}
+                  onOpenDeleteSpecific={() => setDeleteSpecificOpen(true)}
+                  onOpenClearPage={() => setConfirmClearOpen(true)}
+                  onOpenMoveToTrash={() => setConfirmDeletePage(activePage)}
+                  onToggleAlignObjects={() => setAlignObjects((v) => !v)}
+                  onToggleShowStickyNotes={() => setShowStickyNotes((v) => !v)}
+                  onChangeScrollDirection={setScrollDirection}
+                  onOpenToolbarCustomization={() => setToolbarCustomOpen(true)}
+                  onToggleTheme={onToggleTheme}
+                />
               </div>
             </>
           )}
         </div>
       </header>
 
-      {/* Row 2: Single-Row GoodNotes Compact Icon-Only Writing Toolbar */}
+      {/* Row 2: Single-Row GoodNotes Compact Icon-Only Writing Toolbar OR Calm Read-Only Bar */}
       <div className="relative shrink-0 border-b border-[#DED9CD] dark:border-[#262522] bg-[#F8F6F0] dark:bg-[#151513] z-20">
-        <div className="h-12 px-2 sm:px-3.5 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
-          {/* Left: Pages Grid + AI OCR Icon */}
-          <div className="flex items-center gap-0.5 shrink-0">
+        {/* Stable native image file input */}
+        <input
+          ref={imageInputRef}
+          id="kertas-insert-image-input"
+          type="file"
+          accept="image/*"
+          onChange={(e) => void handleInsertImageFile(e)}
+          className="sr-only"
+        />
+
+        {readOnly ? (
+          <div className="h-12 px-2 sm:px-3.5 flex items-center justify-between gap-2">
             <button
               type="button"
               onClick={() => {
@@ -923,221 +1425,67 @@ export const NotebookEditor: React.FC<Props> = ({
               <LayoutGrid className="w-4 h-4" />
             </button>
 
+            <div className="flex items-center gap-2 min-w-0 text-xs font-medium text-[#1F4E46] dark:text-[#78C7B8]">
+              <BookOpen className="w-4 h-4 shrink-0" />
+              <span className="truncate">{t.readOnlyActiveBanner}</span>
+            </div>
+
             <button
               type="button"
-              onClick={() => activePage && void runHandwritingOcr(activePage.id, activePage.strokes)}
-              disabled={!activePage || activePage.strokes.length === 0}
-              title={t.ocrPageBtn}
-              aria-label={t.ocrPageBtn}
-              className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-[#1F4E46] dark:text-[#78C7B8] hover:bg-[#1F4E46]/10 dark:hover:bg-[#52A696]/18 disabled:opacity-35 transition-colors"
+              onClick={() => setReadOnly(false)}
+              className="min-h-[34px] px-3.5 rounded-xl bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917] text-xs font-semibold shrink-0 hover:opacity-92 transition-opacity"
             >
-              <Sparkles className="w-4 h-4" />
+              {t.exitReadOnly}
             </button>
           </div>
+        ) : (
+          <div className="h-12 px-2 sm:px-3.5 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
+            {/* Left: Pages Grid + AI OCR Icon */}
+            <div className="flex items-center gap-0.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setPagesDrawerOpen((v) => !v);
+                  setSearchDrawerOpen(false);
+                }}
+                title={t.pagesDrawerTitle}
+                aria-label={t.pagesDrawerTitle}
+                className={`min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center transition-colors ${
+                  pagesDrawerOpen
+                    ? 'bg-[#1F4E46]/12 dark:bg-[#52A696]/20 text-[#1F4E46] dark:text-[#78C7B8]'
+                    : 'text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522]'
+                }`}
+              >
+                <LayoutGrid className="w-4 h-4" />
+              </button>
 
-          {/* Center: Compact GoodNotes Icon-Only Tool Strip */}
-          <div className="flex items-center gap-1 shrink-0">
-            {/* Lasso */}
-            <button
-              type="button"
-              onClick={() => handleSelectTool('lasso', 'lasso')}
-              title={t.toolLasso}
-              aria-label={t.toolLasso}
-              className={`min-h-[40px] px-2 rounded-xl inline-flex items-center justify-center gap-0.5 transition-colors ${
-                tool === 'lasso'
-                  ? 'bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917] shadow-xs'
-                  : 'text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522]'
-              }`}
-            >
-              {lassoMode === 'rectangular' ? (
-                <BoxSelect className="w-4 h-4" />
-              ) : (
-                <Lasso className="w-4 h-4" />
-              )}
-              <ChevronDown className="w-3 h-3 opacity-75" />
-            </button>
+              <button
+                type="button"
+                onClick={() => activePage && void runHandwritingOcr(activePage.id, activePage.strokes)}
+                disabled={!activePage || activePage.strokes.length === 0}
+                title={t.ocrPageBtn}
+                aria-label={t.ocrPageBtn}
+                className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-[#1F4E46] dark:text-[#78C7B8] hover:bg-[#1F4E46]/10 dark:hover:bg-[#52A696]/18 disabled:opacity-35 transition-colors"
+              >
+                <Sparkles className="w-4 h-4" />
+              </button>
+            </div>
 
-            {/* Pen */}
-            <button
-              type="button"
-              onClick={() => handleSelectTool('pen', 'pen')}
-              title={t.toolPen}
-              aria-label={t.toolPen}
-              className={`relative min-h-[40px] px-2 rounded-xl inline-flex items-center justify-center gap-0.5 transition-colors ${
-                tool === 'pen'
-                  ? 'bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917] shadow-xs'
-                  : 'text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522]'
-              }`}
-            >
-              <PenTool className="w-4 h-4" />
-              <span
-                className="w-2 h-2 rounded-full border border-black/25 shrink-0"
-                style={{ backgroundColor: inkColor }}
-              />
-              <ChevronDown className="w-3 h-3 opacity-75" />
-            </button>
+            {/* Center: Customizable Compact GoodNotes Icon-Only Tool Strip */}
+            <div className="flex items-center gap-1 shrink-0">
+              {toolbarConfig
+                .filter((item) => item.visible && item.id !== 'pan' && item.id !== 'palmRejection')
+                .map((item) => renderToolbarItem(item.id))}
+            </div>
 
-            {/* Highlighter */}
-            <button
-              type="button"
-              onClick={() => handleSelectTool('highlighter', 'highlighter')}
-              title={t.toolHighlighter}
-              aria-label={t.toolHighlighter}
-              className={`min-h-[40px] px-2 rounded-xl inline-flex items-center justify-center gap-0.5 transition-colors ${
-                tool === 'highlighter'
-                  ? 'bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917] shadow-xs'
-                  : 'text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522]'
-              }`}
-            >
-              <Highlighter className="w-4 h-4" />
-              <span
-                className="w-2 h-2 rounded-full border border-black/20 shrink-0"
-                style={{ backgroundColor: highlighterColor }}
-              />
-              <ChevronDown className="w-3 h-3 opacity-75" />
-            </button>
-
-            {/* Eraser */}
-            <button
-              type="button"
-              onClick={() => handleSelectTool('eraser', 'eraser')}
-              title={t.toolEraser}
-              aria-label={t.toolEraser}
-              className={`min-h-[40px] px-2 rounded-xl inline-flex items-center justify-center gap-0.5 transition-colors ${
-                tool === 'eraser'
-                  ? 'bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917] shadow-xs'
-                  : 'text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522]'
-              }`}
-            >
-              <Eraser className="w-4 h-4" />
-              <ChevronDown className="w-3 h-3 opacity-75" />
-            </button>
-
-            {/* Shape — STRICTLY SYMBOL ONLY (no text!) */}
-            <button
-              type="button"
-              onClick={() => handleSelectTool('shape', 'shape')}
-              title={t.shapes[shapeKind]}
-              aria-label={t.shapes[shapeKind]}
-              className={`min-h-[40px] px-2 rounded-xl inline-flex items-center justify-center gap-0.5 transition-colors ${
-                tool === 'shape'
-                  ? 'bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917] shadow-xs'
-                  : 'text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522]'
-              }`}
-            >
-              <ShapeSymbol kind={shapeKind} className="w-4 h-4" />
-              <ChevronDown className="w-3 h-3 opacity-75" />
-            </button>
-
-            {/* Study Tape */}
-            <button
-              type="button"
-              onClick={() => handleSelectTool('tape', 'tape')}
-              title={t.toolTape}
-              aria-label={t.toolTape}
-              className={`min-h-[40px] px-2 rounded-xl inline-flex items-center justify-center gap-0.5 transition-colors ${
-                tool === 'tape'
-                  ? 'bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917] shadow-xs'
-                  : 'text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522]'
-              }`}
-            >
-              <StudyTapeIcon className="w-4 h-4" />
-              <span
-                className="w-2 h-2 rounded-full border border-black/20 shrink-0"
-                style={{ backgroundColor: tapeColor }}
-              />
-              <ChevronDown className="w-3 h-3 opacity-75" />
-            </button>
-
-            {/* Text Box */}
-            <button
-              type="button"
-              onClick={() => handleSelectTool('text')}
-              title={t.toolText}
-              aria-label={t.toolText}
-              className={`min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center transition-colors ${
-                tool === 'text'
-                  ? 'bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917] shadow-xs'
-                  : 'text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522]'
-              }`}
-            >
-              <Type className="w-4 h-4" />
-            </button>
-
-            {/* Sticky Note */}
-            <button
-              type="button"
-              onClick={() => handleSelectTool('sticky', 'sticky')}
-              title={t.toolSticky}
-              aria-label={t.toolSticky}
-              className={`min-h-[40px] px-2 rounded-xl inline-flex items-center justify-center gap-0.5 transition-colors ${
-                tool === 'sticky'
-                  ? 'bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917] shadow-xs'
-                  : 'text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522]'
-              }`}
-            >
-              <StickyNote className="w-4 h-4" />
-              <span
-                className="w-2 h-2 rounded-full border border-black/20 shrink-0"
-                style={{ backgroundColor: stickyColor }}
-              />
-              <ChevronDown className="w-3 h-3 opacity-75" />
-            </button>
-
-            {/* Insert Image (native label-backed file input for 100% iOS/Android/Desktop reliability) */}
-            <label
-              htmlFor="kertas-insert-image-input"
-              title={t.toolImage}
-              aria-label={t.toolImage}
-              className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522] cursor-pointer transition-colors"
-            >
-              {insertingImage ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <ImagePlus className="w-4 h-4" />
-              )}
-            </label>
-            <input
-              ref={imageInputRef}
-              id="kertas-insert-image-input"
-              type="file"
-              accept="image/*"
-              onChange={(e) => void handleInsertImageFile(e)}
-              className="sr-only"
-            />
+            {/* Right: Pan + Stylus-Only Palm Rejection (respecting visibility & order) */}
+            <div className="flex items-center gap-0.5 shrink-0">
+              {toolbarConfig
+                .filter((item) => item.visible && (item.id === 'pan' || item.id === 'palmRejection'))
+                .map((item) => renderToolbarItem(item.id))}
+            </div>
           </div>
-
-          {/* Right: Pan + Stylus-Only Palm Rejection */}
-          <div className="flex items-center gap-0.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => handleSelectTool('pan')}
-              title={t.toolPan}
-              aria-label={t.toolPan}
-              className={`min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center transition-colors ${
-                tool === 'pan'
-                  ? 'bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917] shadow-xs'
-                  : 'text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522]'
-              }`}
-            >
-              <Hand className="w-4 h-4" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setPalmRejection((v) => !v)}
-              title={palmRejection ? t.palmRejectionOn : t.palmRejectionOff}
-              aria-label={t.stylusOnlyHint}
-              className={`min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center transition-colors ${
-                palmRejection
-                  ? 'bg-[#1F4E46]/15 dark:bg-[#52A696]/20 text-[#1F4E46] dark:text-[#78C7B8]'
-                  : 'text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522]'
-              }`}
-            >
-              <HandMetal className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
+        )}
 
         {/* Contextual Tool Popovers */}
         {openPopover && (
@@ -1600,6 +1948,10 @@ export const NotebookEditor: React.FC<Props> = ({
             pages={mergedPages}
             activePageId={activePage.id}
             scrollRequest={scrollRequest}
+            scrollDirection={scrollDirection}
+            readOnly={readOnly}
+            alignObjects={alignObjects}
+            showStickyNotes={showStickyNotes}
             tool={tool}
             penStyle={penStyle}
             inkColor={inkColor}
@@ -1637,15 +1989,15 @@ export const NotebookEditor: React.FC<Props> = ({
           </div>
         )}
 
-        {/* Slide-Over Pages & Bookmarks Drawer */}
+        {/* Slide-Over Pages, Outline (Daftar Isi) & Bookmarks Drawer */}
         {pagesDrawerOpen && (
-          <aside className="absolute left-0 inset-y-0 z-30 w-68 sm:w-76 border-r border-[#DED9CD] dark:border-[#262522] bg-[#FDFCF9]/98 dark:bg-[#1A1917]/98 backdrop-blur-md flex flex-col shadow-xl">
-            <div className="px-4 py-3 border-b border-[#EAE6DC] dark:border-[#262522] flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1 p-0.5 rounded-lg bg-[#F0ECE3] dark:bg-[#252420]">
+          <aside className="absolute left-0 inset-y-0 z-30 w-72 sm:w-80 border-r border-[#DED9CD] dark:border-[#262522] bg-[#FDFCF9]/98 dark:bg-[#1A1917]/98 backdrop-blur-md flex flex-col shadow-xl">
+            <div className="px-3 py-3 border-b border-[#EAE6DC] dark:border-[#262522] flex items-center justify-between gap-1.5">
+              <div className="flex items-center gap-0.5 p-0.5 rounded-lg bg-[#F0ECE3] dark:bg-[#252420] min-w-0">
                 <button
                   type="button"
                   onClick={() => setDrawerTab('all')}
-                  className={`px-2.5 py-1 rounded-md text-xs font-medium ${
+                  className={`px-2 py-1 rounded-md text-[11px] font-medium whitespace-nowrap ${
                     drawerTab === 'all'
                       ? 'bg-[#FDFCF9] dark:bg-[#141413] text-[#1E1D1A] dark:text-[#F2EFE9] shadow-xs'
                       : 'text-[#666258] dark:text-[#A09B90]'
@@ -1655,8 +2007,20 @@ export const NotebookEditor: React.FC<Props> = ({
                 </button>
                 <button
                   type="button"
+                  onClick={() => setDrawerTab('outline')}
+                  className={`px-2 py-1 rounded-md text-[11px] font-medium whitespace-nowrap ${
+                    drawerTab === 'outline'
+                      ? 'bg-[#FDFCF9] dark:bg-[#141413] text-[#1E1D1A] dark:text-[#F2EFE9] shadow-xs'
+                      : 'text-[#666258] dark:text-[#A09B90]'
+                  }`}
+                >
+                  {t.outlineTabLabel}
+                  {outlinePages.length > 0 ? ` (${outlinePages.length})` : ''}
+                </button>
+                <button
+                  type="button"
                   onClick={() => setDrawerTab('bookmarks')}
-                  className={`px-2.5 py-1 rounded-md text-xs font-medium ${
+                  className={`px-2 py-1 rounded-md text-[11px] font-medium whitespace-nowrap ${
                     drawerTab === 'bookmarks'
                       ? 'bg-[#FDFCF9] dark:bg-[#141413] text-[#1E1D1A] dark:text-[#F2EFE9] shadow-xs'
                       : 'text-[#666258] dark:text-[#A09B90]'
@@ -1668,15 +2032,73 @@ export const NotebookEditor: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => setPagesDrawerOpen(false)}
-                className="p-1.5 rounded-lg text-[#666258] hover:bg-[#EFEBE2] dark:hover:bg-[#2A2825]"
+                className="p-1.5 rounded-lg text-[#666258] hover:bg-[#EFEBE2] dark:hover:bg-[#2A2825] shrink-0"
                 aria-label={t.close}
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-4">
-              {drawerPages.length === 0 ? (
+            <div className="flex-1 overflow-y-auto p-3.5">
+              {drawerTab === 'outline' ? (
+                outlinePages.length === 0 ? (
+                  <div className="text-center py-8 px-2 space-y-3">
+                    <p className="text-xs text-[#6E6A60] dark:text-[#969186]">
+                      {t.noOutlineEntries}
+                    </p>
+                    {activePage && (
+                      <button
+                        type="button"
+                        onClick={() => setOutlineTargetPage(activePage)}
+                        className="min-h-[36px] px-3.5 rounded-xl border border-[#DED9CD] dark:border-[#34322E] text-xs font-medium text-[#1F4E46] dark:text-[#78C7B8] hover:bg-[#F3EFE6] dark:hover:bg-[#262522]"
+                      >
+                        + {t.addPageToOutline}
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {outlinePages.map((p) => {
+                      const isActive = activePage?.id === p.id;
+                      return (
+                        <div
+                          key={p.id}
+                          className={`group rounded-xl border transition-colors flex items-center gap-1.5 px-2.5 py-2 ${
+                            isActive
+                              ? 'border-[#1F4E46] dark:border-[#52A696] bg-[#1F4E46]/8 dark:bg-[#52A696]/14'
+                              : 'border-[#EAE6DC] dark:border-[#2A2825] hover:bg-[#F3EFE6] dark:hover:bg-[#252420]'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              jumpToPage(p.id);
+                              if (window.innerWidth < 768) setPagesDrawerOpen(false);
+                            }}
+                            className="flex-1 min-w-0 text-left flex items-center justify-between gap-2"
+                          >
+                            <span className="text-xs font-medium truncate text-[#1E1D1A] dark:text-[#F2EFE9]">
+                              {p.outlineTitle}
+                            </span>
+                            <span className="font-mono-num text-[11px] font-semibold text-[#1F4E46] dark:text-[#78C7B8] shrink-0">
+                              {t.pageLabel} {p.pageNumber}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setOutlineTargetPage(p)}
+                            title={t.editOutlineEntry}
+                            aria-label={t.editOutlineEntry}
+                            className="p-1.5 rounded-lg text-[#757066] dark:text-[#969186] hover:bg-[#E7E2D7] dark:hover:bg-[#312F2B] shrink-0"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )
+              ) : drawerPages.length === 0 ? (
                 <p className="text-xs text-[#6E6A60] dark:text-[#969186] text-center py-8">
                   {t.noBookmarks}
                 </p>
@@ -1830,6 +2252,62 @@ export const NotebookEditor: React.FC<Props> = ({
           setConfirmDeletePage(null);
           await handleDeletePage(target);
         }}
+      />
+
+      {/* GoodNotes More (...) Action Modals */}
+      <DocumentInfoModal
+        open={docInfoOpen}
+        notebook={notebook}
+        pages={mergedPages}
+        t={t}
+        onClose={() => setDocInfoOpen(false)}
+      />
+
+      <RenameDocumentModal
+        open={renameOpen}
+        initialTitle={notebook.title}
+        t={t}
+        onClose={() => setRenameOpen(false)}
+        onSave={handleRenameNotebook}
+      />
+
+      {outlineTargetPage && (
+        <OutlineTitleModal
+          open={!!outlineTargetPage}
+          pageNumber={outlineTargetPage.pageNumber}
+          initialOutlineTitle={outlineTargetPage.outlineTitle || ''}
+          t={t}
+          onClose={() => setOutlineTargetPage(null)}
+          onSave={(title) => handleSaveOutlineTitle(outlineTargetPage.id, title)}
+        />
+      )}
+
+      <GoToPageModal
+        open={goToPageOpen}
+        currentPageNumber={Math.max(1, currentIdx + 1)}
+        totalPages={Math.max(1, mergedPages.length)}
+        t={t}
+        onClose={() => setGoToPageOpen(false)}
+        onGoToPage={handleGoToPage}
+      />
+
+      {activePage && (
+        <DeleteSpecificItemsModal
+          open={deleteSpecificOpen}
+          page={activePage}
+          t={t}
+          onClose={() => setDeleteSpecificOpen(false)}
+          onConfirmDelete={handleDeleteSpecificItems}
+        />
+      )}
+
+      <ToolbarCustomizationModal
+        open={toolbarCustomOpen}
+        config={toolbarConfig}
+        t={t}
+        onChange={setToolbarConfig}
+        onReset={() => setToolbarConfig(DEFAULT_TOOLBAR_CONFIG)}
+        onClose={() => setToolbarCustomOpen(false)}
       />
     </div>
   );

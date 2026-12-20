@@ -25,6 +25,7 @@ import {
   type NotebookItem,
   type NotebookPage,
   type PageImageData,
+  type PageRotation,
   type PaperColor,
   type PaperTemplate,
   type ShapeData,
@@ -448,6 +449,22 @@ export async function updateNotebookDetails(
   }
 }
 
+export async function renameNotebook(
+  uid: string,
+  notebookId: string,
+  title: string,
+): Promise<void> {
+  const path = `users/${uid}/notebooks/${notebookId}`;
+  try {
+    await updateDoc(doc(db, 'users', uid, 'notebooks', notebookId), {
+      title: clampString(title || 'Untitled', BLUEPRINT_LIMITS.MAX_TITLE) || 'Untitled',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function toggleNotebookFavorite(
   uid: string,
   notebookId: string,
@@ -511,6 +528,8 @@ export async function addNotebookPage(
     paperColor: PaperColor;
     width?: number;
     height?: number;
+    rotation?: PageRotation;
+    outlineTitle?: string;
     strokes?: StrokeData[];
     shapes?: ShapeData[];
     textBoxes?: TextBoxData[];
@@ -522,9 +541,12 @@ export async function addNotebookPage(
     pdfPageIndex?: number;
   },
   newPageCount: number,
+  pagesToShift?: NotebookPage[],
 ): Promise<NotebookPage> {
   const pageId = makeSafeId('pg');
   const path = `users/${uid}/notebooks/${notebookId}/pages/${pageId}`;
+  const validRotation: PageRotation =
+    input.rotation === 90 || input.rotation === 180 || input.rotation === 270 ? input.rotation : 0;
   const pageDoc: NotebookPage = {
     id: pageId,
     ownerId: uid,
@@ -535,6 +557,8 @@ export async function addNotebookPage(
     width: Math.max(300, Math.min(3000, Math.round(input.width || BLUEPRINT_LIMITS.DEFAULT_PAGE_WIDTH))),
     height: Math.max(300, Math.min(4000, Math.round(input.height || BLUEPRINT_LIMITS.DEFAULT_PAGE_HEIGHT))),
     bookmarked: false,
+    rotation: validRotation,
+    outlineTitle: clampString(input.outlineTitle || '', BLUEPRINT_LIMITS.MAX_OUTLINE_TITLE),
     strokes: (input.strokes || []).slice(0, BLUEPRINT_LIMITS.MAX_STROKES),
     shapes: (input.shapes || []).slice(0, BLUEPRINT_LIMITS.MAX_SHAPES),
     textBoxes: (input.textBoxes || []).slice(0, BLUEPRINT_LIMITS.MAX_TEXTBOXES),
@@ -548,11 +572,23 @@ export async function addNotebookPage(
     updatedAt: serverTimestamp(),
   };
   try {
-    await setDoc(doc(db, 'users', uid, 'notebooks', notebookId, 'pages', pageId), pageDoc);
-    await updateDoc(doc(db, 'users', uid, 'notebooks', notebookId), {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'users', uid, 'notebooks', notebookId, 'pages', pageId), pageDoc);
+    if (pagesToShift && pagesToShift.length > 0) {
+      for (const p of pagesToShift) {
+        if (p.pageNumber >= pageDoc.pageNumber) {
+          batch.update(doc(db, 'users', uid, 'notebooks', notebookId, 'pages', p.id), {
+            pageNumber: Math.min(500, p.pageNumber + 1),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+    }
+    batch.update(doc(db, 'users', uid, 'notebooks', notebookId), {
       pageCount: Math.max(1, Math.min(500, newPageCount)),
       updatedAt: serverTimestamp(),
     });
+    await batch.commit();
     return pageDoc;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -629,6 +665,40 @@ export async function togglePageBookmark(
   try {
     await updateDoc(doc(db, 'users', uid, 'notebooks', notebookId, 'pages', pageId), {
       bookmarked,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updatePageRotation(
+  uid: string,
+  notebookId: string,
+  pageId: string,
+  rotation: PageRotation,
+): Promise<void> {
+  const path = `users/${uid}/notebooks/${notebookId}/pages/${pageId}`;
+  try {
+    await updateDoc(doc(db, 'users', uid, 'notebooks', notebookId, 'pages', pageId), {
+      rotation,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updatePageOutlineTitle(
+  uid: string,
+  notebookId: string,
+  pageId: string,
+  outlineTitle: string,
+): Promise<void> {
+  const path = `users/${uid}/notebooks/${notebookId}/pages/${pageId}`;
+  try {
+    await updateDoc(doc(db, 'users', uid, 'notebooks', notebookId, 'pages', pageId), {
+      outlineTitle: clampString(outlineTitle, BLUEPRINT_LIMITS.MAX_OUTLINE_TITLE),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

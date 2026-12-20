@@ -217,6 +217,16 @@
         "bookmarked": {
           "type": "boolean"
         },
+        "rotation": {
+          "type": "integer",
+          "enum": [0, 90, 180, 270],
+          "description": "Optional clockwise page rotation in degrees."
+        },
+        "outlineTitle": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional table-of-contents / outline label for this page."
+        },
         "strokes": {
           "type": "array",
           "description": "Bounded array of up to 400 vector strokes."

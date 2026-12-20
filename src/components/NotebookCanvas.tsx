@@ -6,6 +6,7 @@ import type {
   LassoMode,
   NotebookPage,
   PenStyle,
+  ScrollDirection,
   ShapeKind,
   StrokeData,
   TapePattern,
@@ -18,6 +19,10 @@ interface Props {
   pages: NotebookPage[];
   activePageId: string;
   scrollRequest: { pageId: string; nonce: number } | null;
+  scrollDirection: ScrollDirection;
+  readOnly: boolean;
+  alignObjects: boolean;
+  showStickyNotes: boolean;
   tool: ToolType;
   penStyle: PenStyle;
   inkColor: string;
@@ -52,6 +57,10 @@ export const NotebookCanvas: React.FC<Props> = ({
   pages,
   activePageId,
   scrollRequest,
+  scrollDirection,
+  readOnly,
+  alignObjects,
+  showStickyNotes,
   tool,
   penStyle,
   inkColor,
@@ -89,7 +98,6 @@ export const NotebookCanvas: React.FC<Props> = ({
     return initial;
   });
 
-  // Mouse pan drag state when tool === 'pan'
   const mousePanRef = useRef<{
     startX: number;
     startY: number;
@@ -97,7 +105,6 @@ export const NotebookCanvas: React.FC<Props> = ({
     scrollTop: number;
   } | null>(null);
 
-  // Two-finger pinch-to-zoom state
   const touchPinchRef = useRef<{ dist: number; startZoom: number } | null>(null);
 
   const registerPageEl = useCallback((pageId: string, el: HTMLDivElement | null) => {
@@ -108,7 +115,7 @@ export const NotebookCanvas: React.FC<Props> = ({
     }
   }, []);
 
-  // Observe near-viewport pages (lazy rendering) and active page on continuous scroll
+  // Observe near-viewport pages & active page for both Vertical and Horizontal scroll modes
   useEffect(() => {
     const root = scrollRef.current;
     if (!root || pages.length === 0) return;
@@ -134,7 +141,10 @@ export const NotebookCanvas: React.FC<Props> = ({
           return changed ? next : prev;
         });
       },
-      { root, rootMargin: '700px 0px' },
+      {
+        root,
+        rootMargin: scrollDirection === 'horizontal' ? '0px 700px' : '700px 0px',
+      },
     );
 
     const activeObserver = new IntersectionObserver(
@@ -175,9 +185,8 @@ export const NotebookCanvas: React.FC<Props> = ({
       nearObserver.disconnect();
       activeObserver.disconnect();
     };
-  }, [pages, activePageId, onActivePageChange]);
+  }, [pages, activePageId, scrollDirection, onActivePageChange]);
 
-  // Ensure active page is always rendered immediately
   useEffect(() => {
     if (!activePageId) return;
     setNearViewportIds((prev) => {
@@ -188,16 +197,18 @@ export const NotebookCanvas: React.FC<Props> = ({
     });
   }, [activePageId]);
 
-  // Smooth scroll-to-page when user picks a thumbnail, bookmark, search result, or adds a page
   useEffect(() => {
     if (!scrollRequest) return;
     const el = pageElsRef.current.get(scrollRequest.pageId);
     if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      el.scrollIntoView({
+        behavior: 'smooth',
+        block: scrollDirection === 'horizontal' ? 'nearest' : 'start',
+        inline: scrollDirection === 'horizontal' ? 'center' : 'nearest',
+      });
     }
-  }, [scrollRequest]);
+  }, [scrollRequest, scrollDirection]);
 
-  // Ctrl/Cmd + Wheel zoom on desktop/trackpad
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     if (e.ctrlKey || e.metaKey) {
       e.preventDefault();
@@ -206,7 +217,6 @@ export const NotebookCanvas: React.FC<Props> = ({
     }
   };
 
-  // Two-finger pinch zoom on touch devices
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     if (e.touches.length === 2) {
       const dist = Math.hypot(
@@ -238,9 +248,8 @@ export const NotebookCanvas: React.FC<Props> = ({
     }
   };
 
-  // Click-and-drag scroll when using Pan tool with mouse
   const handleContainerPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (tool !== 'pan' || e.pointerType === 'touch') return;
+    if ((!readOnly && tool !== 'pan') || e.pointerType === 'touch') return;
     const container = scrollRef.current;
     if (!container) return;
     mousePanRef.current = {
@@ -263,8 +272,9 @@ export const NotebookCanvas: React.FC<Props> = ({
     mousePanRef.current = null;
   };
 
-  const hintText =
-    tool === 'lasso'
+  const hintText = readOnly
+    ? ''
+    : tool === 'lasso'
       ? t.lassoHint
       : tool === 'tape'
         ? t.tapeHint
@@ -278,7 +288,7 @@ export const NotebookCanvas: React.FC<Props> = ({
 
   return (
     <div className="relative flex-1 overflow-hidden bg-[#E7E3DA] dark:bg-[#0E0E0D]">
-      {/* Continuous Vertical Multi-Page Scroll Stage */}
+      {/* Multi-Page Scroll Stage (Vertical Continuous OR Horizontal Snap) */}
       <div
         ref={scrollRef}
         onWheel={handleWheel}
@@ -289,9 +299,17 @@ export const NotebookCanvas: React.FC<Props> = ({
         onPointerMove={handleContainerPointerMove}
         onPointerUp={handleContainerPointerUp}
         onPointerCancel={handleContainerPointerUp}
-        className="w-full h-full overflow-auto"
+        className={`w-full h-full overflow-auto ${
+          scrollDirection === 'horizontal' ? 'snap-x snap-mandatory' : ''
+        }`}
       >
-        <div className="min-w-full w-max mx-auto px-4 sm:px-8 py-6 pb-20 flex flex-col items-center gap-6">
+        <div
+          className={
+            scrollDirection === 'horizontal'
+              ? 'min-h-full w-max px-8 sm:px-16 py-6 flex flex-row items-start gap-8'
+              : 'min-w-full w-max mx-auto px-4 sm:px-8 py-6 pb-20 flex flex-col items-center gap-6'
+          }
+        >
           {pages.map((page) => (
             <PageSurface
               key={page.id}
@@ -300,6 +318,9 @@ export const NotebookCanvas: React.FC<Props> = ({
               isNearViewport={nearViewportIds.has(page.id) || page.id === activePageId}
               zoom={zoom}
               tool={tool}
+              readOnly={readOnly}
+              alignObjects={alignObjects}
+              showStickyNotes={showStickyNotes}
               penStyle={penStyle}
               inkColor={inkColor}
               strokeWidth={strokeWidth}
@@ -326,30 +347,32 @@ export const NotebookCanvas: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* GoodNotes-Style Floating Top-Left Undo / Redo Capsule */}
-      <div className="absolute top-3 left-3 z-20 flex items-center rounded-xl border border-[#DED9CD]/90 dark:border-[#2E2C28]/90 bg-[#FDFCF9]/92 dark:bg-[#1E1D1B]/92 backdrop-blur-md shadow-md p-0.5">
-        <button
-          type="button"
-          onClick={onUndo}
-          disabled={!canUndo}
-          title={t.undo}
-          aria-label={t.undo}
-          className="min-h-[38px] min-w-[38px] rounded-lg flex items-center justify-center text-[#3D3A33] dark:text-[#D5D0C5] hover:bg-[#EFEBE2] dark:hover:bg-[#2A2825] disabled:opacity-30 transition-colors"
-        >
-          <Undo2 className="w-4 h-4" />
-        </button>
-        <div className="w-px h-5 bg-[#E4E0D6] dark:bg-[#2E2C28]" />
-        <button
-          type="button"
-          onClick={onRedo}
-          disabled={!canRedo}
-          title={t.redo}
-          aria-label={t.redo}
-          className="min-h-[38px] min-w-[38px] rounded-lg flex items-center justify-center text-[#3D3A33] dark:text-[#D5D0C5] hover:bg-[#EFEBE2] dark:hover:bg-[#2A2825] disabled:opacity-30 transition-colors"
-        >
-          <Redo2 className="w-4 h-4" />
-        </button>
-      </div>
+      {/* GoodNotes-Style Floating Top-Left Undo / Redo Capsule (hidden in Read Only) */}
+      {!readOnly && (
+        <div className="absolute top-3 left-3 z-20 flex items-center rounded-xl border border-[#DED9CD]/90 dark:border-[#2E2C28]/90 bg-[#FDFCF9]/92 dark:bg-[#1E1D1B]/92 backdrop-blur-md shadow-md p-0.5">
+          <button
+            type="button"
+            onClick={onUndo}
+            disabled={!canUndo}
+            title={t.undo}
+            aria-label={t.undo}
+            className="min-h-[38px] min-w-[38px] rounded-lg flex items-center justify-center text-[#3D3A33] dark:text-[#D5D0C5] hover:bg-[#EFEBE2] dark:hover:bg-[#2A2825] disabled:opacity-30 transition-colors"
+          >
+            <Undo2 className="w-4 h-4" />
+          </button>
+          <div className="w-px h-5 bg-[#E4E0D6] dark:bg-[#2E2C28]" />
+          <button
+            type="button"
+            onClick={onRedo}
+            disabled={!canRedo}
+            title={t.redo}
+            aria-label={t.redo}
+            className="min-h-[38px] min-w-[38px] rounded-lg flex items-center justify-center text-[#3D3A33] dark:text-[#D5D0C5] hover:bg-[#EFEBE2] dark:hover:bg-[#2A2825] disabled:opacity-30 transition-colors"
+          >
+            <Redo2 className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Compact Floating Bottom-Right Zoom Controls */}
       <div className="hidden sm:flex absolute bottom-3 right-3 z-20 items-center rounded-xl border border-[#DED9CD]/90 dark:border-[#2E2C28]/90 bg-[#FDFCF9]/92 dark:bg-[#1E1D1B]/92 backdrop-blur-md shadow-md p-0.5">

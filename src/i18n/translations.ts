@@ -172,6 +172,53 @@ export interface Translations {
   allFolders: string;
   openNotebook: string;
   savedNotice: string;
+  // GoodNotes More (...) Menu & Modals
+  readOnly: string;
+  readOnlyActiveBanner: string;
+  exitReadOnly: string;
+  documentInfo: string;
+  docInfoType: string;
+  docInfoPages: string;
+  docInfoBookmarks: string;
+  docInfoOutlineCount: string;
+  docInfoAnnotations: string;
+  docInfoCreated: string;
+  docInfoUpdated: string;
+  renameDocument: string;
+  copyPage: string;
+  pastePage: string;
+  pageCopiedNotice: string;
+  pagePastedNotice: string;
+  rotatePage: string;
+  rotateRight90: string;
+  rotateLeft90: string;
+  rotate180: string;
+  rotateReset: string;
+  addPageToOutline: string;
+  editOutlineEntry: string;
+  removeOutlineEntry: string;
+  outlineTabLabel: string;
+  outlinePlaceholder: string;
+  noOutlineEntries: string;
+  goToPage: string;
+  goToPagePlaceholder: string;
+  pageOfTotal: (current: number, total: number) => string;
+  clearOrTrashSection: string;
+  deleteSpecificItems: string;
+  deleteSpecificItemsDesc: string;
+  deleteSelectedBtn: string;
+  nothingSelected: string;
+  moveToTrash: string;
+  objectAlignmentSection: string;
+  alignObjects: string;
+  settingsSection: string;
+  showStickyNotes: string;
+  scrollingDirection: string;
+  scrollVertical: string;
+  scrollHorizontal: string;
+  toolbarCustomization: string;
+  toolbarCustomizationDesc: string;
+  resetDefault: string;
 }
 
 const id: Translations = {
@@ -366,6 +413,52 @@ const id: Translations = {
   allFolders: 'Semua Folder',
   openNotebook: 'Buka Buku',
   savedNotice: 'Tersimpan',
+  readOnly: 'Baca Saja',
+  readOnlyActiveBanner: 'Mode Baca Saja — Pita Belajar tetap bisa diketuk',
+  exitReadOnly: 'Edit',
+  documentInfo: 'Info Dokumen',
+  docInfoType: 'Jenis',
+  docInfoPages: 'Jumlah Halaman',
+  docInfoBookmarks: 'Halaman Ditandai',
+  docInfoOutlineCount: 'Entri Daftar Isi',
+  docInfoAnnotations: 'Ringkasan Anotasi',
+  docInfoCreated: 'Dibuat',
+  docInfoUpdated: 'Terakhir Diubah',
+  renameDocument: 'Ubah Nama Dokumen',
+  copyPage: 'Salin Halaman',
+  pastePage: 'Tempel Halaman',
+  pageCopiedNotice: 'Halaman disalin ke clipboard',
+  pagePastedNotice: 'Halaman berhasil ditempel',
+  rotatePage: 'Putar Halaman',
+  rotateRight90: 'Putar 90° Kanan',
+  rotateLeft90: 'Putar 90° Kiri',
+  rotate180: 'Putar 180°',
+  rotateReset: 'Normal (0°)',
+  addPageToOutline: 'Tambahkan ke Daftar Isi',
+  editOutlineEntry: 'Ubah Judul Daftar Isi',
+  removeOutlineEntry: 'Hapus dari Daftar Isi',
+  outlineTabLabel: 'Daftar Isi',
+  outlinePlaceholder: 'Misal: Bab 5 — Neoplasia',
+  noOutlineEntries: 'Belum ada halaman di Daftar Isi.',
+  goToPage: 'Ke Halaman',
+  goToPagePlaceholder: 'Nomor halaman...',
+  pageOfTotal: (current, total) => `${current} dari ${total}`,
+  clearOrTrashSection: 'Bersihkan atau Hapus Halaman',
+  deleteSpecificItems: 'Hapus Item Tertentu',
+  deleteSpecificItemsDesc: 'Pilih jenis elemen yang ingin dihapus dari halaman aktif:',
+  deleteSelectedBtn: 'Hapus Terpilih',
+  nothingSelected: 'Pilih minimal satu jenis item.',
+  moveToTrash: 'Hapus Halaman Ini',
+  objectAlignmentSection: 'Perataan Objek',
+  alignObjects: 'Ratakan Objek (Snap)',
+  settingsSection: 'Pengaturan',
+  showStickyNotes: 'Tampilkan Catatan Tempel',
+  scrollingDirection: 'Arah Gulir',
+  scrollVertical: 'Vertikal',
+  scrollHorizontal: 'Horizontal',
+  toolbarCustomization: 'Kustomisasi Toolbar',
+  toolbarCustomizationDesc: 'Atur alat yang tampil di toolbar atas serta urutannya:',
+  resetDefault: 'Reset Bawaan',
 };
 
 const en: Translations = {
@@ -560,6 +653,52 @@ const en: Translations = {
   allFolders: 'All Folders',
   openNotebook: 'Open Notebook',
   savedNotice: 'Saved',
+  readOnly: 'Read Only',
+  readOnlyActiveBanner: 'Read-Only Mode — Tap Study Tape to peek',
+  exitReadOnly: 'Edit',
+  documentInfo: 'Document Info',
+  docInfoType: 'Type',
+  docInfoPages: 'Total Pages',
+  docInfoBookmarks: 'Bookmarked Pages',
+  docInfoOutlineCount: 'Outline Entries',
+  docInfoAnnotations: 'Annotations Summary',
+  docInfoCreated: 'Created',
+  docInfoUpdated: 'Last Updated',
+  renameDocument: 'Rename Document',
+  copyPage: 'Copy Page',
+  pastePage: 'Paste Page',
+  pageCopiedNotice: 'Page copied to clipboard',
+  pagePastedNotice: 'Page pasted',
+  rotatePage: 'Rotate Page',
+  rotateRight90: 'Rotate 90° Right',
+  rotateLeft90: 'Rotate 90° Left',
+  rotate180: 'Rotate 180°',
+  rotateReset: 'Normal (0°)',
+  addPageToOutline: 'Add page to Outline',
+  editOutlineEntry: 'Edit Outline Title',
+  removeOutlineEntry: 'Remove from Outline',
+  outlineTabLabel: 'Outline',
+  outlinePlaceholder: 'e.g. Chapter 5 — Neoplasia',
+  noOutlineEntries: 'No pages added to Outline yet.',
+  goToPage: 'Go to Page',
+  goToPagePlaceholder: 'Page number...',
+  pageOfTotal: (current, total) => `${current} of ${total}`,
+  clearOrTrashSection: 'Clear or Trash Page',
+  deleteSpecificItems: 'Delete Specific Items',
+  deleteSpecificItemsDesc: 'Choose which item types to clear from the active page:',
+  deleteSelectedBtn: 'Delete Selected',
+  nothingSelected: 'Select at least one item type.',
+  moveToTrash: 'Move to Trash',
+  objectAlignmentSection: 'Object Alignment',
+  alignObjects: 'Align Objects',
+  settingsSection: 'Settings',
+  showStickyNotes: 'Show Sticky Notes',
+  scrollingDirection: 'Scrolling Direction',
+  scrollVertical: 'Vertical',
+  scrollHorizontal: 'Horizontal',
+  toolbarCustomization: 'Toolbar Customization',
+  toolbarCustomizationDesc: 'Choose which tools appear on the top bar and reorder them:',
+  resetDefault: 'Reset Default',
 };
 
 export const translations: Record<LanguageCode, Translations> = { id, en };

@@ -35,17 +35,31 @@ export const PageThumbnail: React.FC<Props> = ({
     const render = async () => {
       const canvas = canvasRef.current;
       if (!canvas) return;
+      const rot = page.rotation ?? 0;
+      const swapped = rot === 90 || rot === 270;
+      const effW = swapped ? page.height : page.width;
+      const effH = swapped ? page.width : page.height;
       const thumbW = 140;
-      const aspect = page.height / Math.max(1, page.width);
+      const aspect = effH / Math.max(1, effW);
       const thumbH = Math.round(thumbW * aspect);
       canvas.width = thumbW * 2;
       canvas.height = thumbH * 2;
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
 
-      const scale = (thumbW * 2) / Math.max(1, page.width);
+      const scale = (thumbW * 2) / Math.max(1, effW);
       ctx.save();
       ctx.scale(scale, scale);
+      if (rot === 90) {
+        ctx.translate(effW, 0);
+        ctx.rotate(Math.PI / 2);
+      } else if (rot === 180) {
+        ctx.translate(effW, effH);
+        ctx.rotate(Math.PI);
+      } else if (rot === 270) {
+        ctx.translate(0, effH);
+        ctx.rotate(-Math.PI / 2);
+      }
       drawPaperTemplate(ctx, page.width, page.height, page.template, page.paperColor);
 
       const hdUrl = await getPdfPageAsset(`${notebookId}_${page.id}`);

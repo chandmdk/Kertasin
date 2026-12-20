@@ -1,5 +1,6 @@
 import type {
   PageImageData,
+  PageRotation,
   PaperColor,
   PaperTemplate,
   ShapeData,
@@ -577,6 +578,7 @@ export async function renderPageToDataUrl(
     height: number;
     template: PaperTemplate;
     paperColor: PaperColor;
+    rotation?: PageRotation;
     strokes: StrokeData[];
     shapes: ShapeData[];
     textBoxes: TextBoxData[];
@@ -588,13 +590,29 @@ export async function renderPageToDataUrl(
   pdfOverrideUrl?: string | null,
   scale = 2,
 ): Promise<string> {
+  const rot = page.rotation ?? 0;
+  const swapped = rot === 90 || rot === 270;
+  const outW = swapped ? page.height : page.width;
+  const outH = swapped ? page.width : page.height;
+
   const canvas = document.createElement('canvas');
-  canvas.width = Math.round(page.width * scale);
-  canvas.height = Math.round(page.height * scale);
+  canvas.width = Math.round(outW * scale);
+  canvas.height = Math.round(outH * scale);
   const ctx = canvas.getContext('2d');
   if (!ctx) return '';
 
+  ctx.save();
   ctx.scale(scale, scale);
+  if (rot === 90) {
+    ctx.translate(outW, 0);
+    ctx.rotate(Math.PI / 2);
+  } else if (rot === 180) {
+    ctx.translate(outW, outH);
+    ctx.rotate(Math.PI);
+  } else if (rot === 270) {
+    ctx.translate(0, outH);
+    ctx.rotate(-Math.PI / 2);
+  }
   drawPaperTemplate(ctx, page.width, page.height, page.template, page.paperColor);
 
   const bgUrl = pdfOverrideUrl || page.pdfBgDataUrl;

@@ -258,7 +258,7 @@ export async function exportPageAsPng(
   link.click();
 }
 
-/** Export all pages of a notebook (templates/PDF + ink + highlights + shapes + text) into a single PDF */
+/** Export all pages of a notebook (templates/PDF + ink + highlights + shapes + text + tapes + stickies + images) into a single PDF */
 export async function exportNotebookAsPdf(
   notebookTitle: string,
   notebookId: string,
@@ -266,22 +266,28 @@ export async function exportNotebookAsPdf(
 ): Promise<void> {
   if (pages.length === 0) return;
 
-  const first = pages[0];
+  const getEffSize = (p: NotebookPage) => {
+    const swapped = p.rotation === 90 || p.rotation === 270;
+    return { w: swapped ? p.height : p.width, h: swapped ? p.width : p.height };
+  };
+
+  const firstSize = getEffSize(pages[0]);
   const doc = new jsPDF({
-    orientation: first.width > first.height ? 'landscape' : 'portrait',
+    orientation: firstSize.w > firstSize.h ? 'landscape' : 'portrait',
     unit: 'px',
-    format: [first.width, first.height],
+    format: [firstSize.w, firstSize.h],
     hotfixes: ['px_scaling'],
   });
 
   for (let i = 0; i < pages.length; i++) {
     const page = pages[i];
+    const sz = getEffSize(page);
     if (i > 0) {
-      doc.addPage([page.width, page.height], page.width > page.height ? 'landscape' : 'portrait');
+      doc.addPage([sz.w, sz.h], sz.w > sz.h ? 'landscape' : 'portrait');
     }
     const hdAsset = await getPdfPageAsset(`${notebookId}_${page.id}`);
     const dataUrl = await renderPageToDataUrl(page, hdAsset, 1.75);
-    doc.addImage(dataUrl, 'PNG', 0, 0, page.width, page.height, undefined, 'FAST');
+    doc.addImage(dataUrl, 'PNG', 0, 0, sz.w, sz.h, undefined, 'FAST');
   }
 
   const safeName = (notebookTitle || 'kertas').replace(/[^a-zA-Z0-9_\-\s]/g, '').trim() || 'kertas';
