@@ -219,6 +219,48 @@ export interface Translations {
   toolbarCustomization: string;
   toolbarCustomizationDesc: string;
   resetDefault: string;
+  // Sharing & Real-Time Collaboration
+  navShared: string;
+  shareAndCollaborate: string;
+  shareModalTitle: string;
+  inviteByEmailLabel: string;
+  inviteEmailPlaceholder: string;
+  inviteBtn: string;
+  roleViewer: string;
+  roleEditor: string;
+  roleOwner: string;
+  collaboratorsListTitle: string;
+  noCollaboratorsYet: string;
+  removeAccess: string;
+  linkAccessTitle: string;
+  linkAccessOff: string;
+  linkAccessOffDesc: string;
+  linkAccessViewer: string;
+  linkAccessViewerDesc: string;
+  linkAccessEditor: string;
+  linkAccessEditorDesc: string;
+  copyLink: string;
+  linkCopiedNotice: string;
+  regenerateLink: string;
+  linkRegeneratedNotice: string;
+  inviteSentNotice: string;
+  invalidEmailNotice: string;
+  cannotInviteSelfNotice: string;
+  sharedByLabel: (name: string) => string;
+  emptySharedTitle: string;
+  emptySharedDesc: string;
+  leaveSharedNote: string;
+  leaveSharedConfirm: string;
+  viewerModeBanner: string;
+  signInToEditBanner: string;
+  signInToEditBtn: string;
+  signInShortBtn: string;
+  shareLinkNotFoundTitle: string;
+  shareLinkNotFoundDesc: string;
+  backHomeBtn: string;
+  liveActiveNow: (count: number) => string;
+  onPageNum: (num: number) => string;
+  sharedLabel: string;
 }
 
 const id: Translations = {
@@ -459,6 +501,48 @@ const id: Translations = {
   toolbarCustomization: 'Kustomisasi Toolbar',
   toolbarCustomizationDesc: 'Atur alat yang tampil di toolbar atas serta urutannya:',
   resetDefault: 'Reset Bawaan',
+  navShared: 'Dibagikan',
+  shareAndCollaborate: 'Bagikan & Kolaborasi',
+  shareModalTitle: 'Bagikan Catatan',
+  inviteByEmailLabel: 'Undang lewat akun Google (email)',
+  inviteEmailPlaceholder: 'nama@gmail.com',
+  inviteBtn: 'Undang',
+  roleViewer: 'Lihat Saja',
+  roleEditor: 'Bisa Edit',
+  roleOwner: 'Pemilik',
+  collaboratorsListTitle: 'Orang dengan akses',
+  noCollaboratorsYet: 'Belum ada kolaborator yang diundang.',
+  removeAccess: 'Cabut akses',
+  linkAccessTitle: 'Akses lewat tautan (link)',
+  linkAccessOff: 'Pribadi (Mati)',
+  linkAccessOffDesc: 'Hanya pemilik dan akun yang diundang yang bisa membuka.',
+  linkAccessViewer: 'Lihat Saja lewat link',
+  linkAccessViewerDesc: 'Siapa saja dengan link bisa membaca tanpa perlu login.',
+  linkAccessEditor: 'Bisa Edit lewat link',
+  linkAccessEditorDesc: 'Siapa saja dengan link bisa mengedit setelah masuk akun Google.',
+  copyLink: 'Salin Link',
+  linkCopiedNotice: 'Tautan catatan disalin',
+  regenerateLink: 'Buat Ulang Link',
+  linkRegeneratedNotice: 'Link lama dinonaktifkan dan link baru dibuat',
+  inviteSentNotice: 'Kolaborator ditambahkan',
+  invalidEmailNotice: 'Masukkan alamat email yang valid.',
+  cannotInviteSelfNotice: 'Anda sudah menjadi pemilik catatan ini.',
+  sharedByLabel: (name) => `Oleh ${name}`,
+  emptySharedTitle: 'Belum ada catatan dibagikan',
+  emptySharedDesc: 'Catatan yang dibagikan orang lain ke akun Google Anda akan muncul di sini.',
+  leaveSharedNote: 'Keluar dari Berbagi',
+  leaveSharedConfirm: 'Hapus catatan ini dari daftar Dibagikan Anda?',
+  viewerModeBanner: 'Mode Lihat Saja — Ketuk Pita Belajar untuk latihan hafalan',
+  signInToEditBanner: 'Tautan ini mengizinkan edit — Masuk akun Google untuk mulai berkolaborasi',
+  signInToEditBtn: 'Masuk untuk Mengedit',
+  signInShortBtn: 'Masuk',
+  shareLinkNotFoundTitle: 'Tautan catatan tidak tersedia',
+  shareLinkNotFoundDesc:
+    'Tautan mungkin sudah dinonaktifkan oleh pemiliknya, dibuat ulang, atau tidak valid.',
+  backHomeBtn: 'Ke Pustaka Kertas',
+  liveActiveNow: (count) => `${count} aktif`,
+  onPageNum: (num) => `Hal. ${num}`,
+  sharedLabel: 'Dibagikan',
 };
 
 const en: Translations = {
@@ -699,6 +783,48 @@ const en: Translations = {
   toolbarCustomization: 'Toolbar Customization',
   toolbarCustomizationDesc: 'Choose which tools appear on the top bar and reorder them:',
   resetDefault: 'Reset Default',
+  navShared: 'Shared',
+  shareAndCollaborate: 'Share & Collaborate',
+  shareModalTitle: 'Share Notebook',
+  inviteByEmailLabel: 'Invite by Google account (email)',
+  inviteEmailPlaceholder: 'name@gmail.com',
+  inviteBtn: 'Invite',
+  roleViewer: 'View Only',
+  roleEditor: 'Can Edit',
+  roleOwner: 'Owner',
+  collaboratorsListTitle: 'People with access',
+  noCollaboratorsYet: 'No collaborators invited yet.',
+  removeAccess: 'Remove access',
+  linkAccessTitle: 'Share via link',
+  linkAccessOff: 'Private (Off)',
+  linkAccessOffDesc: 'Only the owner and invited accounts can open this note.',
+  linkAccessViewer: 'Anyone with link can view',
+  linkAccessViewerDesc: 'Anyone with the link can read without signing in.',
+  linkAccessEditor: 'Anyone with link can edit',
+  linkAccessEditorDesc: 'Anyone with the link can collaborate after signing in with Google.',
+  copyLink: 'Copy Link',
+  linkCopiedNotice: 'Share link copied',
+  regenerateLink: 'Reset Link',
+  linkRegeneratedNotice: 'Previous link revoked and new link created',
+  inviteSentNotice: 'Collaborator added',
+  invalidEmailNotice: 'Please enter a valid email address.',
+  cannotInviteSelfNotice: 'You already own this notebook.',
+  sharedByLabel: (name) => `By ${name}`,
+  emptySharedTitle: 'Nothing shared with you yet',
+  emptySharedDesc: 'Notebooks shared to your Google account by others will appear here.',
+  leaveSharedNote: 'Leave Shared Note',
+  leaveSharedConfirm: 'Remove this notebook from your Shared list?',
+  viewerModeBanner: 'View-Only Mode — Tap Study Tape to practice recall',
+  signInToEditBanner: 'This link allows editing — Sign in with Google to collaborate live',
+  signInToEditBtn: 'Sign in to Edit',
+  signInShortBtn: 'Sign In',
+  shareLinkNotFoundTitle: 'Shared link unavailable',
+  shareLinkNotFoundDesc:
+    'This link may have been turned off by the owner, reset, or is no longer valid.',
+  backHomeBtn: 'Go to Kertas Library',
+  liveActiveNow: (count) => `${count} online`,
+  onPageNum: (num) => `Page ${num}`,
+  sharedLabel: 'Shared',
 };
 
 export const translations: Record<LanguageCode, Translations> = { id, en };

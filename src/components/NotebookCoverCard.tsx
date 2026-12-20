@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { MoreHorizontal, Star, Edit3, Trash2, FileText } from 'lucide-react';
+import { MoreHorizontal, Star, Edit3, Trash2, FileText, Share2, Link2 } from 'lucide-react';
 import { COVER_PRESETS, type NotebookItem } from '../types/notebook';
 import type { Translations } from '../i18n/translations';
 
@@ -9,6 +9,7 @@ interface Props {
   onOpen: (notebook: NotebookItem) => void;
   onToggleFavorite: (notebook: NotebookItem) => void;
   onEdit: (notebook: NotebookItem) => void;
+  onShare?: (notebook: NotebookItem) => void;
   onDelete: (notebook: NotebookItem) => void;
 }
 
@@ -18,6 +19,7 @@ export const NotebookCoverCard: React.FC<Props> = ({
   onOpen,
   onToggleFavorite,
   onEdit,
+  onShare,
   onDelete,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -167,6 +169,17 @@ export const NotebookCoverCard: React.FC<Props> = ({
                 ? t.pdfDocument
                 : t.templates[notebook.defaultTemplate] || notebook.defaultTemplate}
             </span>
+            {notebook.linkAccess && notebook.linkAccess !== 'off' && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span
+                  title={t.sharedLabel}
+                  className="inline-flex items-center gap-0.5 text-[#1F4E46] dark:text-[#78C7B8] shrink-0"
+                >
+                  <Link2 className="w-3 h-3" />
+                </span>
+              </>
+            )}
           </div>
         </div>
 
@@ -188,6 +201,19 @@ export const NotebookCoverCard: React.FC<Props> = ({
                 onClick={() => setMenuOpen(false)}
               />
               <div className="absolute right-0 bottom-10 z-30 w-44 rounded-xl border border-[#E4E0D6] dark:border-[#2E2C28] bg-[#FDFCF9] dark:bg-[#1E1D1B] shadow-lg py-1.5 text-sm">
+                {onShare && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onShare(notebook);
+                    }}
+                    className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 text-[#1E1D1A] dark:text-[#F2EFE9] hover:bg-[#F2EFE7] dark:hover:bg-[#2A2825]"
+                  >
+                    <Share2 className="w-4 h-4 text-[#1F4E46] dark:text-[#52A696]" />
+                    <span className="truncate">{t.shareAndCollaborate}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {

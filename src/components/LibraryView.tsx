@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   BookOpen,
+  FileText,
   FileUp,
   Folder,
   FolderPlus,
@@ -14,6 +15,7 @@ import {
   Trash2,
   Edit3,
   ChevronRight,
+  Users,
   X,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
@@ -21,6 +23,7 @@ import { NotebookCoverCard } from './NotebookCoverCard';
 import { CreateNotebookModal } from './CreateNotebookModal';
 import { CreateFolderModal } from './CreateFolderModal';
 import { ImportPdfModal } from './ImportPdfModal';
+import { ShareNotebookModal } from './ShareNotebookModal';
 import { ConfirmDialog } from './ConfirmDialog';
 import { PWAInstallButton } from './PWAInstallButton';
 import {
@@ -32,20 +35,24 @@ import {
   updateFolder,
   updateNotebookDetails,
 } from '../lib/notebookService';
+import { removeCollaborator } from '../lib/sharingService';
 import type { Translations } from '../i18n/translations';
-import type {
-  FolderItem,
-  LanguageCode,
-  NotebookItem,
-  ThemeMode,
+import {
+  COVER_PRESETS,
+  type CollaborationRecord,
+  type FolderItem,
+  type LanguageCode,
+  type NotebookItem,
+  type ThemeMode,
 } from '../types/notebook';
 
-type NavSection = 'all' | 'folders' | 'favorites' | 'search';
+type NavSection = 'all' | 'folders' | 'shared' | 'favorites' | 'search';
 
 interface Props {
   user: User;
   folders: FolderItem[];
   notebooks: NotebookItem[];
+  sharedCollaborations: CollaborationRecord[];
   loading: boolean;
   theme: ThemeMode;
   language: LanguageCode;
@@ -54,12 +61,14 @@ interface Props {
   onToggleLanguage: () => void;
   onSignOut: () => void;
   onOpenNotebook: (notebook: NotebookItem) => void;
+  onOpenSharedNotebook: (collab: CollaborationRecord) => void;
 }
 
 export const LibraryView: React.FC<Props> = ({
   user,
   folders,
   notebooks,
+  sharedCollaborations,
   loading,
   theme,
   language,
@@ -68,6 +77,7 @@ export const LibraryView: React.FC<Props> = ({
   onToggleLanguage,
   onSignOut,
   onOpenNotebook,
+  onOpenSharedNotebook,
 }) => {
   const [section, setSection] = useState<NavSection>('all');
   const [activeFolderId, setActiveFolderId] = useState<string>('');
@@ -76,14 +86,24 @@ export const LibraryView: React.FC<Props> = ({
 
   const [notebookModalOpen, setNotebookModalOpen] = useState(false);
   const [editingNotebook, setEditingNotebook] = useState<NotebookItem | null>(null);
+  const [sharingNotebook, setSharingNotebook] = useState<NotebookItem | null>(null);
 
   const [folderModalOpen, setFolderModalOpen] = useState(false);
   const [editingFolder, setEditingFolder] = useState<FolderItem | null>(null);
 
   const [pendingDeleteNotebook, setPendingDeleteNotebook] = useState<NotebookItem | null>(null);
   const [pendingDeleteFolder, setPendingDeleteFolder] = useState<FolderItem | null>(null);
+  const [pendingLeaveCollab, setPendingLeaveCollab] = useState<CollaborationRecord | null>(null);
 
   const [importModalOpen, setImportModalOpen] = useState(false);
+  const [toastNotice, setToastNotice] = useState('');
+
+  const showToast = (msg: string) => {
+    setToastNotice(msg);
+    setTimeout(() => {
+      setToastNotice((prev) => (prev === msg ? '' : prev));
+    }, 2400);
+  };
 
   const activeFolder = useMemo(
     () => folders.find((f) => f.id === activeFolderId) || null,
@@ -157,7 +177,24 @@ export const LibraryView: React.FC<Props> = ({
     }
   };
 
+  const filteredShared = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    let list = [...sharedCollaborations];
+    if (q) {
+      list = list.filter(
+        (c) =>
+          c.notebookTitle.toLowerCase().includes(q) ||
+          c.ownerName.toLowerCase().includes(q),
+      );
+    }
+    if (sortBy === 'title') {
+      list.sort((a, b) => a.notebookTitle.localeCompare(b.notebookTitle));
+    }
+    return list;
+  }, [sharedCollaborations, searchQuery, sortBy]);
+
   const currentHeading = useMemo(() => {
+    if (section === 'shared') return t.navShared;
     if (section === 'favorites') return t.navFavorites;
     if (section === 'search') return t.navSearch;
     if (section === 'folders' && !activeFolder) return t.navFolders;
@@ -195,6 +232,27 @@ export const LibraryView: React.FC<Props> = ({
                 <span className="truncate">{t.navAllDocs}</span>
               </span>
               <span className="font-mono-num text-xs opacity-70">{notebooks.length}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setSection('shared');
+                setActiveFolderId('');
+              }}
+              className={`w-full min-h-[42px] px-3 rounded-xl flex items-center justify-between text-sm font-medium transition-colors ${
+                section === 'shared'
+                  ? 'bg-[#1F4E46]/10 dark:bg-[#52A696]/15 text-[#1F4E46] dark:text-[#78C7B8]'
+                  : 'text-[#4D4941] dark:text-[#B5B0A4] hover:bg-[#F2EFE8] dark:hover:bg-[#242320]'
+              }`}
+            >
+              <span className="flex items-center gap-2.5 truncate">
+                <Users className="w-4 h-4 shrink-0" />
+                <span className="truncate">{t.navShared}</span>
+              </span>
+              <span className="font-mono-num text-xs opacity-70">
+                {sharedCollaborations.length}
+              </span>
             </button>
 
             <button
@@ -240,7 +298,8 @@ export const LibraryView: React.FC<Props> = ({
 
             <div className="space-y-0.5">
               {folders.map((folder) => {
-                const active = activeFolderId === folder.id && section !== 'favorites';
+                const active =
+                  activeFolderId === folder.id && section !== 'favorites' && section !== 'shared';
                 return (
                   <div
                     key={folder.id}
@@ -373,11 +432,19 @@ export const LibraryView: React.FC<Props> = ({
               >
                 {t.rootLibrary}
               </button>
-              {activeFolder && section !== 'favorites' && (
+              {activeFolder && section !== 'favorites' && section !== 'shared' && (
                 <>
                   <ChevronRight className="w-4 h-4 shrink-0 opacity-60" />
                   <span className="text-[#1E1D1A] dark:text-[#F2EFE9] font-semibold truncate">
                     {activeFolder.name}
+                  </span>
+                </>
+              )}
+              {section === 'shared' && (
+                <>
+                  <ChevronRight className="w-4 h-4 shrink-0 opacity-60" />
+                  <span className="text-[#1E1D1A] dark:text-[#F2EFE9] font-semibold">
+                    {t.navShared}
                   </span>
                 </>
               )}
@@ -500,8 +567,12 @@ export const LibraryView: React.FC<Props> = ({
                 {currentHeading}
               </h1>
               <p className="mt-1 text-xs text-[#6E6A60] dark:text-[#9C978C] font-mono-num">
-                {filteredNotebooks.length}{' '}
-                {language === 'id' ? 'dokumen' : filteredNotebooks.length === 1 ? 'document' : 'documents'}
+                {section === 'shared' ? filteredShared.length : filteredNotebooks.length}{' '}
+                {language === 'id'
+                  ? 'dokumen'
+                  : (section === 'shared' ? filteredShared.length : filteredNotebooks.length) === 1
+                    ? 'document'
+                    : 'documents'}
               </p>
             </div>
 
@@ -629,8 +700,109 @@ export const LibraryView: React.FC<Props> = ({
             </div>
           )}
 
-          {/* Notebooks Grid */}
-          {(section !== 'folders' || !!activeFolder) && (
+          {/* Shared With Me Tab Grid */}
+          {section === 'shared' && (
+            <>
+              {filteredShared.length === 0 ? (
+                <div className="rounded-2xl border border-[#E4E0D6] dark:border-[#2A2925] bg-[#FDFCF9] dark:bg-[#1A1917] p-10 sm:p-14 text-center max-w-xl mx-auto my-8">
+                  <h2 className="font-display text-xl font-semibold text-[#1E1D1A] dark:text-[#F2EFE9]">
+                    {searchQuery ? t.noSearchResults : t.emptySharedTitle}
+                  </h2>
+                  {!searchQuery && (
+                    <p className="mt-2 text-sm text-[#666258] dark:text-[#A09B90] leading-relaxed">
+                      {t.emptySharedDesc}
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-5 sm:gap-7">
+                  {filteredShared.map((collab) => {
+                    const preset = COVER_PRESETS.find((c) => c.id === collab.coverStyle);
+                    const textColor = preset?.textColor || '#F6F4EF';
+                    return (
+                      <div key={collab.id} className="group relative flex flex-col">
+                        <div
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => onOpenSharedNotebook(collab)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              onOpenSharedNotebook(collab);
+                            }
+                          }}
+                          className="relative aspect-[3/4] w-full rounded-r-xl rounded-l-[4px] overflow-hidden border border-black/10 dark:border-white/10 shadow-sm group-hover:shadow-md group-hover:-translate-y-0.5 transition-all duration-150 cursor-pointer text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1F4E46] dark:focus-visible:outline-[#52A696]"
+                          style={{ backgroundColor: collab.coverColor, color: textColor }}
+                        >
+                          {preset?.imageUrl && (
+                            <>
+                              <img
+                                src={preset.imageUrl}
+                                alt={collab.notebookTitle}
+                                referrerPolicy="no-referrer"
+                                className="absolute inset-0 w-full h-full object-cover"
+                              />
+                              <div className="absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-black/75 via-black/30 to-transparent pointer-events-none" />
+                            </>
+                          )}
+                          <div className="absolute inset-y-0 left-0 w-3.5 bg-gradient-to-r from-black/25 via-black/10 to-transparent pointer-events-none" />
+                          <div className="absolute inset-y-0 left-3.5 w-px bg-white/15 pointer-events-none" />
+
+                          <div className="absolute inset-x-0 bottom-0 p-3.5 pl-5 flex flex-col justify-end">
+                            {collab.notebookType === 'pdf' && (
+                              <div className="flex items-center gap-1 text-[11px] font-medium opacity-85 mb-1 text-white">
+                                <FileText className="w-3 h-3" />
+                                <span>{t.pdfDocument}</span>
+                              </div>
+                            )}
+                            <h3
+                              className={`font-display text-sm sm:text-base font-semibold leading-snug line-clamp-2 ${
+                                preset?.imageUrl ? 'text-[#FAF8F4]' : ''
+                              }`}
+                            >
+                              {collab.notebookTitle}
+                            </h3>
+                          </div>
+                        </div>
+
+                        <div className="mt-2.5 flex items-start justify-between gap-2 px-0.5">
+                          <div className="min-w-0">
+                            <button
+                              type="button"
+                              onClick={() => onOpenSharedNotebook(collab)}
+                              className="block text-left text-sm font-medium text-[#1E1D1A] dark:text-[#F2EFE9] truncate hover:underline max-w-full"
+                            >
+                              {collab.notebookTitle}
+                            </button>
+                            <div className="mt-0.5 flex items-center gap-1.5 text-xs text-[#6E6A60] dark:text-[#9C978C]">
+                              <span className="truncate">{t.sharedByLabel(collab.ownerName)}</span>
+                              <span aria-hidden="true">·</span>
+                              <span className="shrink-0 font-medium text-[#1F4E46] dark:text-[#78C7B8]">
+                                {collab.role === 'editor' ? t.roleEditor : t.roleViewer}
+                              </span>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => setPendingLeaveCollab(collab)}
+                            title={t.leaveSharedNote}
+                            aria-label={t.leaveSharedNote}
+                            className="min-h-[36px] min-w-[36px] -mr-1.5 flex items-center justify-center rounded-lg text-[#6E6A60] dark:text-[#9C978C] hover:text-red-700 dark:hover:text-red-400 hover:bg-red-500/10 transition-colors shrink-0"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          )}
+
+          {/* Owned Notebooks Grid */}
+          {section !== 'shared' && (section !== 'folders' || !!activeFolder) && (
             <>
               {loading ? (
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-5 sm:gap-7">
@@ -697,6 +869,7 @@ export const LibraryView: React.FC<Props> = ({
                       onToggleFavorite={(item) =>
                         void toggleNotebookFavorite(user.uid, item.id, !item.isFavorite)
                       }
+                      onShare={(item) => setSharingNotebook(item)}
                       onEdit={(item) => {
                         setEditingNotebook(item);
                         setNotebookModalOpen(true);
@@ -711,13 +884,21 @@ export const LibraryView: React.FC<Props> = ({
         </main>
       </div>
 
-      {/* Mobile Fixed Thumb-Zone Bottom Navigation Bar (<= 15% cap with top bar) */}
+      {/* Transient toast notice */}
+      {toastNotice && (
+        <div className="pointer-events-none fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-[#1E1D1A] dark:bg-[#F2EFE9] text-[#F6F4EF] dark:text-[#141413] text-xs font-medium shadow-lg">
+          {toastNotice}
+        </div>
+      )}
+
+      {/* Mobile Fixed Thumb-Zone Bottom Navigation Bar (5 evenly distributed destinations) */}
       <nav className="md:hidden fixed bottom-0 left-0 right-0 z-30 border-t border-[#E4E0D6] dark:border-[#262522] bg-[#FDFCF9]/95 dark:bg-[#1A1917]/95 backdrop-blur-md pb-safe">
-        <div className="grid grid-cols-4 h-15 items-center">
+        <div className="grid grid-cols-5 h-15 items-center">
           {(
             [
               { id: 'all', label: t.navAllDocs, Icon: BookOpen },
               { id: 'folders', label: t.navFolders, Icon: Folder },
+              { id: 'shared', label: t.navShared, Icon: Users },
               { id: 'favorites', label: t.navFavorites, Icon: Star },
               { id: 'search', label: t.navSearch, Icon: Search },
             ] as const
@@ -738,7 +919,9 @@ export const LibraryView: React.FC<Props> = ({
                 }`}
               >
                 <Icon className="w-5 h-5" />
-                <span className="text-[11px] font-medium leading-none">{label}</span>
+                <span className="text-[10px] font-medium leading-none truncate max-w-[68px]">
+                  {label}
+                </span>
               </button>
             );
           })}
@@ -789,6 +972,19 @@ export const LibraryView: React.FC<Props> = ({
         }}
       />
 
+      {sharingNotebook && (
+        <ShareNotebookModal
+          open={!!sharingNotebook}
+          user={user}
+          notebook={
+            notebooks.find((n) => n.id === sharingNotebook.id) || sharingNotebook
+          }
+          t={t}
+          onClose={() => setSharingNotebook(null)}
+          onNotice={showToast}
+        />
+      )}
+
       <ConfirmDialog
         open={!!pendingDeleteFolder}
         title={t.delete}
@@ -803,6 +999,21 @@ export const LibraryView: React.FC<Props> = ({
           const inside = notebooks.filter((nb) => nb.folderId === target.id);
           await deleteFolder(user.uid, target.id, inside);
           if (activeFolderId === target.id) setActiveFolderId('');
+        }}
+      />
+
+      <ConfirmDialog
+        open={!!pendingLeaveCollab}
+        title={t.leaveSharedNote}
+        message={t.leaveSharedConfirm}
+        confirmLabel={t.confirm}
+        t={t}
+        onCancel={() => setPendingLeaveCollab(null)}
+        onConfirm={async () => {
+          if (!pendingLeaveCollab) return;
+          const target = pendingLeaveCollab;
+          setPendingLeaveCollab(null);
+          await removeCollaborator(target.id);
         }}
       />
     </div>

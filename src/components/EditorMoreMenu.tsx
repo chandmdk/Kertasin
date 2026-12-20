@@ -39,6 +39,8 @@ interface Props {
   canDeletePage: boolean;
   hasCopiedPage: boolean;
   readOnly: boolean;
+  canEdit?: boolean;
+  canRename?: boolean;
   alignObjects: boolean;
   showStickyNotes: boolean;
   scrollDirection: ScrollDirection;
@@ -92,6 +94,8 @@ export const EditorMoreMenu: React.FC<Props> = ({
   canDeletePage,
   hasCopiedPage,
   readOnly,
+  canEdit = true,
+  canRename = true,
   alignObjects,
   showStickyNotes,
   scrollDirection,
@@ -137,7 +141,7 @@ export const EditorMoreMenu: React.FC<Props> = ({
         {/* Header: Document Title + Quick Action Cards (Search & Read Only) */}
         <div className="p-3.5 pb-3 border-b border-[#EAE6DC] dark:border-[#2C2A26] space-y-3">
           <p className="font-display text-sm font-semibold truncate">{notebookTitle}</p>
-          <div className="grid grid-cols-2 gap-2">
+          <div className={`grid ${canEdit ? 'grid-cols-2' : 'grid-cols-1'} gap-2`}>
             <button
               type="button"
               onClick={() => {
@@ -149,21 +153,23 @@ export const EditorMoreMenu: React.FC<Props> = ({
               <Search className="w-4 h-4 text-[#4D4941] dark:text-[#C4BFB4]" />
               <span>{t.navSearch}</span>
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                onToggleReadOnly();
-                onClose();
-              }}
-              className={`min-h-[60px] rounded-xl border flex flex-col items-center justify-center gap-1.5 text-xs font-medium transition-colors ${
-                readOnly
-                  ? 'border-[#1F4E46] dark:border-[#52A696] bg-[#1F4E46]/12 dark:bg-[#52A696]/18 text-[#1F4E46] dark:text-[#78C7B8]'
-                  : 'border-[#E6E2D8] dark:border-[#2F2D29] bg-[#F6F3EC] dark:bg-[#252420] hover:bg-[#EFEBE2] dark:hover:bg-[#2E2C27]'
-              }`}
-            >
-              <BookOpen className="w-4 h-4" />
-              <span>{t.readOnly}</span>
-            </button>
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => {
+                  onToggleReadOnly();
+                  onClose();
+                }}
+                className={`min-h-[60px] rounded-xl border flex flex-col items-center justify-center gap-1.5 text-xs font-medium transition-colors ${
+                  readOnly
+                    ? 'border-[#1F4E46] dark:border-[#52A696] bg-[#1F4E46]/12 dark:bg-[#52A696]/18 text-[#1F4E46] dark:text-[#78C7B8]'
+                    : 'border-[#E6E2D8] dark:border-[#2F2D29] bg-[#F6F3EC] dark:bg-[#252420] hover:bg-[#EFEBE2] dark:hover:bg-[#2E2C27]'
+                }`}
+              >
+                <BookOpen className="w-4 h-4" />
+                <span>{t.readOnly}</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -183,17 +189,19 @@ export const EditorMoreMenu: React.FC<Props> = ({
             </span>
             <ChevronRight className="w-4 h-4 text-[#8B867C]" />
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              onOpenRename();
-            }}
-            className="w-full min-h-[42px] px-3.5 flex items-center gap-2.5 text-[13px] hover:bg-[#F3EFE6] dark:hover:bg-[#272522] transition-colors"
-          >
-            <Pencil className="w-4 h-4 text-[#666258] dark:text-[#A09B90]" />
-            <span>{t.rename}</span>
-          </button>
+          {canRename && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenRename();
+              }}
+              className="w-full min-h-[42px] px-3.5 flex items-center gap-2.5 text-[13px] hover:bg-[#F3EFE6] dark:hover:bg-[#272522] transition-colors"
+            >
+              <Pencil className="w-4 h-4 text-[#666258] dark:text-[#A09B90]" />
+              <span>{t.rename}</span>
+            </button>
+          )}
         </div>
 
         {/* Current Page Section */}
@@ -202,8 +210,10 @@ export const EditorMoreMenu: React.FC<Props> = ({
             {t.pageLabel} {currentPageNumber}
           </p>
 
-          <button
-            type="button"
+          {canEdit && (
+            <>
+              <button
+                type="button"
             onClick={() => {
               onToggleBookmark();
               onClose();
@@ -332,17 +342,19 @@ export const EditorMoreMenu: React.FC<Props> = ({
             <span>{hasOutlineTitle ? t.editOutlineEntry : t.addPageToOutline}</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              onOpenChangeTemplate();
-            }}
-            className="w-full min-h-[42px] px-3.5 flex items-center gap-2.5 text-[13px] hover:bg-[#F3EFE6] dark:hover:bg-[#272522] transition-colors"
-          >
-            <FileSpreadsheet className="w-4 h-4 text-[#666258] dark:text-[#A09B90]" />
-            <span>{t.changeTemplate}</span>
-          </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenChangeTemplate();
+                }}
+                className="w-full min-h-[42px] px-3.5 flex items-center gap-2.5 text-[13px] hover:bg-[#F3EFE6] dark:hover:bg-[#272522] transition-colors"
+              >
+                <FileSpreadsheet className="w-4 h-4 text-[#666258] dark:text-[#A09B90]" />
+                <span>{t.changeTemplate}</span>
+              </button>
+            </>
+          )}
 
           <button
             type="button"
@@ -362,69 +374,73 @@ export const EditorMoreMenu: React.FC<Props> = ({
           </button>
         </div>
 
-        {/* Clear or Trash Page Section */}
-        <div className="py-1.5 border-b border-[#EAE6DC] dark:border-[#2C2A26]">
-          <p className="px-3.5 pt-1.5 pb-1 text-[11px] font-semibold text-[#7A756A] dark:text-[#969186]">
-            {t.clearOrTrashSection}
-          </p>
+        {/* Clear or Trash Page & Object Alignment Sections (Editors Only) */}
+        {canEdit && (
+          <>
+            <div className="py-1.5 border-b border-[#EAE6DC] dark:border-[#2C2A26]">
+              <p className="px-3.5 pt-1.5 pb-1 text-[11px] font-semibold text-[#7A756A] dark:text-[#969186]">
+                {t.clearOrTrashSection}
+              </p>
 
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              onOpenDeleteSpecific();
-            }}
-            className="w-full min-h-[42px] px-3.5 flex items-center gap-2.5 text-[13px] hover:bg-[#F3EFE6] dark:hover:bg-[#272522] transition-colors"
-          >
-            <Eraser className="w-4 h-4 text-[#666258] dark:text-[#A09B90]" />
-            <span>{t.deleteSpecificItems}</span>
-          </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenDeleteSpecific();
+                }}
+                className="w-full min-h-[42px] px-3.5 flex items-center gap-2.5 text-[13px] hover:bg-[#F3EFE6] dark:hover:bg-[#272522] transition-colors"
+              >
+                <Eraser className="w-4 h-4 text-[#666258] dark:text-[#A09B90]" />
+                <span>{t.deleteSpecificItems}</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              onOpenClearPage();
-            }}
-            className="w-full min-h-[42px] px-3.5 flex items-center gap-2.5 text-[13px] text-red-700 dark:text-red-400 hover:bg-red-500/10 transition-colors"
-          >
-            <FileX2 className="w-4 h-4" />
-            <span>{t.clearPage}</span>
-          </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenClearPage();
+                }}
+                className="w-full min-h-[42px] px-3.5 flex items-center gap-2.5 text-[13px] text-red-700 dark:text-red-400 hover:bg-red-500/10 transition-colors"
+              >
+                <FileX2 className="w-4 h-4" />
+                <span>{t.clearPage}</span>
+              </button>
 
-          <button
-            type="button"
-            disabled={!canDeletePage}
-            onClick={() => {
-              onClose();
-              onOpenMoveToTrash();
-            }}
-            className="w-full min-h-[42px] px-3.5 flex items-center gap-2.5 text-[13px] text-red-700 dark:text-red-400 hover:bg-red-500/10 disabled:opacity-35 transition-colors"
-          >
-            <Trash2 className="w-4 h-4" />
-            <span>{t.moveToTrash}</span>
-          </button>
-        </div>
+              <button
+                type="button"
+                disabled={!canDeletePage}
+                onClick={() => {
+                  onClose();
+                  onOpenMoveToTrash();
+                }}
+                className="w-full min-h-[42px] px-3.5 flex items-center gap-2.5 text-[13px] text-red-700 dark:text-red-400 hover:bg-red-500/10 disabled:opacity-35 transition-colors"
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>{t.moveToTrash}</span>
+              </button>
+            </div>
 
-        {/* Object Alignment Section */}
-        <div className="py-1.5 border-b border-[#EAE6DC] dark:border-[#2C2A26]">
-          <p className="px-3.5 pt-1.5 pb-1 text-[11px] font-semibold text-[#7A756A] dark:text-[#969186]">
-            {t.objectAlignmentSection}
-          </p>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={alignObjects}
-            onClick={onToggleAlignObjects}
-            className="w-full min-h-[44px] px-3.5 flex items-center justify-between gap-2 text-[13px] hover:bg-[#F3EFE6] dark:hover:bg-[#272522] transition-colors"
-          >
-            <span className="flex items-center gap-2.5">
-              <LayoutGrid className="w-4 h-4 text-[#666258] dark:text-[#A09B90]" />
-              <span>{t.alignObjects}</span>
-            </span>
-            <MenuSwitch checked={alignObjects} />
-          </button>
-        </div>
+            {/* Object Alignment Section */}
+            <div className="py-1.5 border-b border-[#EAE6DC] dark:border-[#2C2A26]">
+              <p className="px-3.5 pt-1.5 pb-1 text-[11px] font-semibold text-[#7A756A] dark:text-[#969186]">
+                {t.objectAlignmentSection}
+              </p>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={alignObjects}
+                onClick={onToggleAlignObjects}
+                className="w-full min-h-[44px] px-3.5 flex items-center justify-between gap-2 text-[13px] hover:bg-[#F3EFE6] dark:hover:bg-[#272522] transition-colors"
+              >
+                <span className="flex items-center gap-2.5">
+                  <LayoutGrid className="w-4 h-4 text-[#666258] dark:text-[#A09B90]" />
+                  <span>{t.alignObjects}</span>
+                </span>
+                <MenuSwitch checked={alignObjects} />
+              </button>
+            </div>
+          </>
+        )}
 
         {/* Settings Section */}
         <div className="py-1.5">
@@ -500,17 +516,19 @@ export const EditorMoreMenu: React.FC<Props> = ({
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              onOpenToolbarCustomization();
-            }}
-            className="w-full min-h-[42px] px-3.5 flex items-center gap-2.5 text-[13px] hover:bg-[#F3EFE6] dark:hover:bg-[#272522] transition-colors"
-          >
-            <SlidersHorizontal className="w-4 h-4 text-[#666258] dark:text-[#A09B90]" />
-            <span>{t.toolbarCustomization}</span>
-          </button>
+          {canEdit && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenToolbarCustomization();
+              }}
+              className="w-full min-h-[42px] px-3.5 flex items-center gap-2.5 text-[13px] hover:bg-[#F3EFE6] dark:hover:bg-[#272522] transition-colors"
+            >
+              <SlidersHorizontal className="w-4 h-4 text-[#666258] dark:text-[#A09B90]" />
+              <span>{t.toolbarCustomization}</span>
+            </button>
+          )}
 
           <button
             type="button"

@@ -17,6 +17,7 @@ import {
   Lasso,
   LayoutGrid,
   Loader2,
+  LogIn,
   MoreHorizontal,
   Pencil,
   PenTool,
@@ -27,6 +28,7 @@ import {
   StickyNote,
   Trash2,
   Type,
+  Users,
   X,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
@@ -37,6 +39,7 @@ import { TemplatePickerSheet } from './TemplatePickerSheet';
 import { OcrResultModal } from './OcrResultModal';
 import { ConfirmDialog } from './ConfirmDialog';
 import { EditorMoreMenu } from './EditorMoreMenu';
+import { ShareNotebookModal } from './ShareNotebookModal';
 import {
   DeleteSpecificItemsModal,
   DocumentInfoModal,
@@ -58,12 +61,18 @@ import {
   updatePageRotation,
   updatePageTemplate,
 } from '../lib/notebookService';
+import {
+  removePresence,
+  subscribePresence,
+  upsertPresence,
+} from '../lib/sharingService';
 import { renderStrokesForOcr } from '../lib/paperTemplates';
 import { compressImageFileForPage } from '../lib/shapeSnap';
 import { exportNotebookAsPdf, exportPageAsPng } from '../lib/pdfUtils';
 import type { Translations } from '../i18n/translations';
 import {
   BLUEPRINT_LIMITS,
+  type AccessRole,
   type CustomizableToolId,
   type LanguageCode,
   type LassoFilter,
@@ -75,6 +84,7 @@ import {
   type PaperColor,
   type PaperTemplate,
   type PenStyle,
+  type PresenceRecord,
   type ScrollDirection,
   type ShapeKind,
   type StrokeData,
@@ -86,13 +96,16 @@ import {
 } from '../types/notebook';
 
 interface Props {
-  user: User;
+  user: User | null;
   notebook: NotebookItem;
+  accessRole: AccessRole;
+  canSignInToEdit?: boolean;
   theme: ThemeMode;
   language: LanguageCode;
   t: Translations;
   onToggleTheme: () => void;
   onBack: () => void;
+  onRequestSignIn?: () => Promise<void>;
 }
 
 const PEN_COLORS = ['#1E1D1A', '#1F4E46', '#1D4ED8', '#B91C1C', '#A9793B', '#F2EFE9'];
@@ -278,12 +291,19 @@ function snapshotFromPage(page: NotebookPage): PageContentSnapshot {
 export const NotebookEditor: React.FC<Props> = ({
   user,
   notebook,
+  accessRole,
+  canSignInToEdit = false,
   theme,
   language,
   t,
   onToggleTheme,
   onBack,
+  onRequestSignIn,
 }) => {
+  const ownerId = notebook.ownerId;
+  const isOwner = accessRole === 'owner';
+  const canEdit = accessRole === 'owner' || accessRole === 'editor';
+
   const [pages, setPages] = useState<NotebookPage[]>([]);
   const [loadingPages, setLoadingPages] = useState(true);
   const [activePageId, setActivePageId] = useState<string>('');
@@ -291,6 +311,9 @@ export const NotebookEditor: React.FC<Props> = ({
   const [draftsByPageId, setDraftsByPageId] = useState<Record<string, PageContentSnapshot>>({});
   const [syncState, setSyncState] = useState<'synced' | 'saving' | 'error'>('synced');
   const [noticeText, setNoticeText] = useState<string>('');
+  const [presenceMembers, setPresenceMembers] = useState<PresenceRecord[]>([]);
+  const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [signingInToEdit, setSigningInToEdit] = useState(false);
 
   // Per-page Undo / Redo stacks
   const [undoByPageId, setUndoByPageId] = useState<Record<string, PageContentSnapshot[]>>({});
@@ -391,9 +414,11 @@ export const NotebookEditor: React.FC<Props> = ({
     }
   }, [toolbarConfig]);
 
+  const effectiveReadOnly = !canEdit || readOnly;
+
   useEffect(() => {
-    if (readOnly) setOpenPopover(null);
-  }, [readOnly]);
+    if (effectiveReadOnly) setOpenPopover(null);
+  }, [effectiveReadOnly]);
 
   // OCR modal state
   const [ocrState, setOcrState] = useState<{
@@ -417,19 +442,51 @@ export const NotebookEditor: React.FC<Props> = ({
     }, 2600);
   }, []);
 
-  // Subscribe to pages in real time
+  // Subscribe to pages in real time on canonical ownerId path and reconcile remote updates
   useEffect(() => {
     setLoadingPages(true);
-    const unsub = subscribePages(user.uid, notebook.id, (fetched) => {
+    const unsub = subscribePages(ownerId, notebook.id, (fetched) => {
       setPages(fetched);
       setLoadingPages(false);
       setActivePageId((prev) => {
         if (prev && fetched.some((p) => p.id === prev)) return prev;
         return fetched[0]?.id || '';
       });
+      setDraftsByPageId((prev) => {
+        const keys = Object.keys(prev);
+        if (keys.length === 0) return prev;
+        let changed = false;
+        const next: Record<string, PageContentSnapshot> = {};
+        for (const pid of keys) {
+          if (pendingSavesRef.current.has(pid)) {
+            next[pid] = prev[pid];
+          } else if (!canEdit) {
+            const remotePage = fetched.find((fp) => fp.id === pid);
+            if (remotePage) {
+              const localRevealMap = new Map(prev[pid].tapes.map((tp) => [tp.id, tp.revealed]));
+              const mergedTapes = (remotePage.tapes ?? []).map((tp) =>
+                localRevealMap.has(tp.id)
+                  ? { ...tp, revealed: localRevealMap.get(tp.id)! }
+                  : tp,
+              );
+              next[pid] = { ...snapshotFromPage(remotePage), tapes: mergedTapes };
+            }
+            changed = true;
+          } else {
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
     });
     return () => unsub();
-  }, [user.uid, notebook.id]);
+  }, [ownerId, notebook.id, canEdit]);
+
+  // Subscribe to live collaborator presence
+  useEffect(() => {
+    const unsub = subscribePresence(ownerId, notebook.id, setPresenceMembers);
+    return () => unsub();
+  }, [ownerId, notebook.id]);
 
   // Merge Firestore pages with any in-memory unsaved drafts
   const mergedPages = useMemo(
@@ -453,6 +510,38 @@ export const NotebookEditor: React.FC<Props> = ({
   const activePage = useMemo(
     () => mergedPages.find((p) => p.id === activePageId) || mergedPages[0] || null,
     [mergedPages, activePageId],
+  );
+
+  // Heartbeat signed-in user presence (zero unauthenticated writes)
+  const activePageNumber = activePage?.pageNumber || 1;
+  useEffect(() => {
+    if (!user) return;
+    void upsertPresence(ownerId, notebook.id, user, accessRole, activePageNumber);
+    const interval = setInterval(() => {
+      void upsertPresence(ownerId, notebook.id, user, accessRole, activePageNumber);
+    }, 25_000);
+    const handleUnload = () => {
+      void removePresence(ownerId, notebook.id, user.uid);
+    };
+    window.addEventListener('beforeunload', handleUnload);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('beforeunload', handleUnload);
+    };
+  }, [ownerId, notebook.id, user, accessRole, activePageNumber]);
+
+  // Remove presence cleanly when leaving this notebook
+  useEffect(() => {
+    if (!user) return;
+    const uid = user.uid;
+    return () => {
+      void removePresence(ownerId, notebook.id, uid);
+    };
+  }, [ownerId, notebook.id, user]);
+
+  const otherCollaborators = useMemo(
+    () => presenceMembers.filter((m) => m.uid !== user?.uid),
+    [presenceMembers, user?.uid],
   );
 
   // Responsive initial zoom fitting page width comfortably
@@ -512,6 +601,10 @@ export const NotebookEditor: React.FC<Props> = ({
         clearTimeout(timer);
         saveTimersRef.current.delete(pageId);
       }
+      if (!canEdit || !user) {
+        pendingSavesRef.current.delete(pageId);
+        return;
+      }
       const pending = pendingSavesRef.current.get(pageId);
       if (!pending) return;
       pendingSavesRef.current.delete(pageId);
@@ -519,7 +612,7 @@ export const NotebookEditor: React.FC<Props> = ({
       try {
         const preview = buildSearchPreview(pageId, pending.snapshot, pending.recognizedText);
         await savePageContent(
-          user.uid,
+          ownerId,
           notebook.id,
           pageId,
           {
@@ -534,6 +627,14 @@ export const NotebookEditor: React.FC<Props> = ({
           preview,
           pages.length || 1,
         );
+        if (!pendingSavesRef.current.has(pageId)) {
+          setDraftsByPageId((prev) => {
+            if (!(pageId in prev)) return prev;
+            const next = { ...prev };
+            delete next[pageId];
+            return next;
+          });
+        }
         if (pendingSavesRef.current.size === 0) {
           setSyncState('synced');
         }
@@ -541,7 +642,7 @@ export const NotebookEditor: React.FC<Props> = ({
         setSyncState('error');
       }
     },
-    [user.uid, notebook.id, pages.length, buildSearchPreview],
+    [canEdit, user, ownerId, notebook.id, pages.length, buildSearchPreview],
   );
 
   const flushAllPendingSaves = useCallback(async () => {
@@ -557,6 +658,7 @@ export const NotebookEditor: React.FC<Props> = ({
 
   const scheduleCloudSave = useCallback(
     (pageId: string, snapshot: PageContentSnapshot, recognizedText: string) => {
+      if (!canEdit || !user) return;
       pendingSavesRef.current.set(pageId, { snapshot, recognizedText });
       setSyncState('saving');
       const existing = saveTimersRef.current.get(pageId);
@@ -566,7 +668,7 @@ export const NotebookEditor: React.FC<Props> = ({
       }, 1200);
       saveTimersRef.current.set(pageId, nextTimer);
     },
-    [flushPageSave],
+    [canEdit, user, flushPageSave],
   );
 
   const handleCommitChange = useCallback(
@@ -574,6 +676,14 @@ export const NotebookEditor: React.FC<Props> = ({
       const targetPage = mergedPages.find((p) => p.id === pageId);
       if (!targetPage) return;
       const prev = snapshotFromPage(targetPage);
+      if (!canEdit) {
+        // Viewers & guests may toggle Study Tape locally for active recall without writing to Firestore
+        setDraftsByPageId((map) => ({
+          ...map,
+          [pageId]: { ...prev, tapes: next.tapes },
+        }));
+        return;
+      }
       setUndoByPageId((map) => ({
         ...map,
         [pageId]: [...(map[pageId] ?? []).slice(-39), prev],
@@ -582,14 +692,14 @@ export const NotebookEditor: React.FC<Props> = ({
       setDraftsByPageId((map) => ({ ...map, [pageId]: next }));
       scheduleCloudSave(pageId, next, targetPage.recognizedText);
     },
-    [mergedPages, scheduleCloudSave],
+    [mergedPages, canEdit, scheduleCloudSave],
   );
 
   const activeUndoStack = activePage ? undoByPageId[activePage.id] ?? [] : [];
   const activeRedoStack = activePage ? redoByPageId[activePage.id] ?? [] : [];
 
   const handleUndo = useCallback(() => {
-    if (!activePage) return;
+    if (!canEdit || !activePage) return;
     const stack = undoByPageId[activePage.id] ?? [];
     if (stack.length === 0) return;
     const prev = stack[stack.length - 1];
@@ -601,10 +711,10 @@ export const NotebookEditor: React.FC<Props> = ({
     }));
     setDraftsByPageId((map) => ({ ...map, [activePage.id]: prev }));
     scheduleCloudSave(activePage.id, prev, activePage.recognizedText);
-  }, [activePage, undoByPageId, scheduleCloudSave]);
+  }, [canEdit, activePage, undoByPageId, scheduleCloudSave]);
 
   const handleRedo = useCallback(() => {
-    if (!activePage) return;
+    if (!canEdit || !activePage) return;
     const stack = redoByPageId[activePage.id] ?? [];
     if (stack.length === 0) return;
     const next = stack[stack.length - 1];
@@ -616,13 +726,13 @@ export const NotebookEditor: React.FC<Props> = ({
     }));
     setDraftsByPageId((map) => ({ ...map, [activePage.id]: next }));
     scheduleCloudSave(activePage.id, next, activePage.recognizedText);
-  }, [activePage, redoByPageId, scheduleCloudSave]);
+  }, [canEdit, activePage, redoByPageId, scheduleCloudSave]);
 
   // Keyboard shortcuts for Undo / Redo on desktop & iPad keyboards
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (
-        readOnly ||
+        effectiveReadOnly ||
         document.activeElement?.tagName === 'TEXTAREA' ||
         document.activeElement?.tagName === 'INPUT'
       ) {
@@ -636,7 +746,7 @@ export const NotebookEditor: React.FC<Props> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [readOnly, handleUndo, handleRedo]);
+  }, [effectiveReadOnly, handleUndo, handleRedo]);
 
   const jumpToPage = useCallback((pageId: string) => {
     setActivePageId(pageId);
@@ -649,9 +759,10 @@ export const NotebookEditor: React.FC<Props> = ({
   };
 
   const handleAddPage = async (template: PaperTemplate, paperColor: PaperColor) => {
+    if (!canEdit || !user) return;
     await flushAllPendingSaves();
     const newPage = await addNotebookPage(
-      user.uid,
+      ownerId,
       notebook.id,
       {
         pageNumber: pages.length + 1,
@@ -666,11 +777,11 @@ export const NotebookEditor: React.FC<Props> = ({
   };
 
   const handleDuplicatePage = async () => {
-    if (!activePage) return;
+    if (!canEdit || !user || !activePage) return;
     await flushAllPendingSaves();
     const insertNumber = activePage.pageNumber + 1;
     const dup = await addNotebookPage(
-      user.uid,
+      ownerId,
       notebook.id,
       {
         pageNumber: insertNumber,
@@ -697,7 +808,7 @@ export const NotebookEditor: React.FC<Props> = ({
   };
 
   const handleCopyPage = () => {
-    if (!activePage) return;
+    if (!canEdit || !activePage) return;
     setCopiedPage({
       template: activePage.template,
       paperColor: activePage.paperColor,
@@ -714,11 +825,11 @@ export const NotebookEditor: React.FC<Props> = ({
   };
 
   const handlePastePage = async () => {
-    if (!activePage || !copiedPage) return;
+    if (!canEdit || !user || !activePage || !copiedPage) return;
     await flushAllPendingSaves();
     const insertNumber = activePage.pageNumber + 1;
     const pasted = await addNotebookPage(
-      user.uid,
+      ownerId,
       notebook.id,
       {
         pageNumber: insertNumber,
@@ -746,17 +857,19 @@ export const NotebookEditor: React.FC<Props> = ({
   };
 
   const handleRenameNotebook = async (nextTitle: string) => {
-    await renameNotebook(user.uid, notebook.id, nextTitle);
+    if (!isOwner || !user) return;
+    await renameNotebook(ownerId, notebook.id, nextTitle);
     showTransientNotice(t.savedNotice);
   };
 
   const handleRotatePage = async (nextRotation: PageRotation) => {
-    if (!activePage) return;
-    await updatePageRotation(user.uid, notebook.id, activePage.id, nextRotation);
+    if (!canEdit || !user || !activePage) return;
+    await updatePageRotation(ownerId, notebook.id, activePage.id, nextRotation);
   };
 
   const handleSaveOutlineTitle = async (pageId: string, nextOutlineTitle: string) => {
-    await updatePageOutlineTitle(user.uid, notebook.id, pageId, nextOutlineTitle);
+    if (!canEdit || !user) return;
+    await updatePageOutlineTitle(ownerId, notebook.id, pageId, nextOutlineTitle);
     showTransientNotice(t.savedNotice);
   };
 
@@ -767,7 +880,7 @@ export const NotebookEditor: React.FC<Props> = ({
   };
 
   const handleDeleteSpecificItems = (sel: SpecificDeleteSelection) => {
-    if (!activePage) return;
+    if (!canEdit || !activePage) return;
     const snap = snapshotFromPage(activePage);
     handleCommitChange(activePage.id, {
       strokes: sel.strokes ? [] : snap.strokes,
@@ -780,29 +893,29 @@ export const NotebookEditor: React.FC<Props> = ({
   };
 
   const handleChangeTemplate = async (template: PaperTemplate, paperColor: PaperColor) => {
-    if (!activePage) return;
-    await updatePageTemplate(user.uid, notebook.id, activePage.id, template, paperColor);
+    if (!canEdit || !user || !activePage) return;
+    await updatePageTemplate(ownerId, notebook.id, activePage.id, template, paperColor);
   };
 
   const handleToggleBookmark = async () => {
-    if (!activePage) return;
-    await togglePageBookmark(user.uid, notebook.id, activePage.id, !activePage.bookmarked);
+    if (!canEdit || !user || !activePage) return;
+    await togglePageBookmark(ownerId, notebook.id, activePage.id, !activePage.bookmarked);
   };
 
   const handleDeletePage = async (pageToDelete: NotebookPage) => {
-    if (pages.length <= 1) return;
+    if (!canEdit || !user || pages.length <= 1) return;
     const remaining = pages.filter((p) => p.id !== pageToDelete.id);
     if (activePageId === pageToDelete.id) {
       setActivePageId(remaining[0]?.id || '');
     }
-    await deleteNotebookPage(user.uid, notebook.id, pageToDelete.id, remaining);
+    await deleteNotebookPage(ownerId, notebook.id, pageToDelete.id, remaining);
   };
 
   // Insert compressed image onto current active page
   const handleInsertImageFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file || !activePage) return;
+    if (!canEdit || !file || !activePage) return;
 
     const existingImages = activePage.images ?? [];
     if (existingImages.length >= BLUEPRINT_LIMITS.MAX_IMAGES) {
@@ -1228,7 +1341,7 @@ export const NotebookEditor: React.FC<Props> = ({
                 {currentIdx + 1} / {mergedPages.length}
               </button>
             )}
-            {syncState !== 'synced' && (
+            {canEdit && syncState !== 'synced' && (
               <span className="hidden md:inline text-[10px] text-[#787368] dark:text-[#969186]">
                 {syncState === 'saving' ? t.syncSaving : t.syncError}
               </span>
@@ -1236,23 +1349,80 @@ export const NotebookEditor: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* Right: Minimal Icon-Only Document Actions */}
-        <div className="flex items-center gap-0.5 shrink-0">
+        {/* Right: Live Presence Avatars + Minimal Document Actions */}
+        <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+          {otherCollaborators.length > 0 && (
+            <div
+              className="hidden sm:flex items-center -space-x-1.5 mr-1"
+              title={t.liveActiveNow(otherCollaborators.length + (user ? 1 : 0))}
+            >
+              {otherCollaborators.slice(0, 3).map((member) => (
+                <div
+                  key={member.uid}
+                  title={`${member.displayName} · ${t.onPageNum(member.activePageNumber)}`}
+                  className="w-6 h-6 rounded-full ring-2 bg-[#FDFCF9] dark:bg-[#191816] flex items-center justify-center overflow-hidden text-[10px] font-semibold text-white shrink-0"
+                  style={{
+                    borderColor: member.color,
+                    boxShadow: `0 0 0 2px ${member.color}`,
+                    backgroundColor: member.photoURL ? undefined : member.color,
+                  }}
+                >
+                  {member.photoURL ? (
+                    <img
+                      src={member.photoURL}
+                      alt={member.displayName}
+                      className="w-full h-full object-cover"
+                      referrerPolicy="no-referrer"
+                    />
+                  ) : (
+                    <span>{(member.displayName || 'U').slice(0, 1).toUpperCase()}</span>
+                  )}
+                </div>
+              ))}
+              {otherCollaborators.length > 3 && (
+                <div className="w-6 h-6 rounded-full bg-[#ECE8DE] dark:bg-[#2E2C28] text-[10px] font-mono-num font-semibold text-[#4D4941] dark:text-[#D5D0C5] flex items-center justify-center ring-2 ring-[#FDFCF9] dark:ring-[#191816]">
+                  +{otherCollaborators.length - 3}
+                </div>
+              )}
+            </div>
+          )}
+
+          {!user && onRequestSignIn && !canSignInToEdit && (
+            <button
+              type="button"
+              onClick={async () => {
+                setSigningInToEdit(true);
+                try {
+                  await onRequestSignIn();
+                } finally {
+                  setSigningInToEdit(false);
+                }
+              }}
+              disabled={signingInToEdit}
+              className="min-h-[32px] px-2.5 mr-1 rounded-xl border border-[#DDD8CC] dark:border-[#34322E] text-xs font-medium text-[#1F4E46] dark:text-[#78C7B8] hover:bg-[#EFEBE2] dark:hover:bg-[#272522] inline-flex items-center gap-1.5"
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              <span>{t.signInShortBtn}</span>
+            </button>
+          )}
+
           {activePage && (
             <>
-              <button
-                type="button"
-                onClick={() => void handleToggleBookmark()}
-                title={activePage.bookmarked ? t.bookmarked : t.bookmarkPage}
-                aria-label={t.bookmarkPage}
-                className={`min-h-[36px] min-w-[36px] rounded-xl flex items-center justify-center transition-colors ${
-                  activePage.bookmarked
-                    ? 'text-[#1F4E46] dark:text-[#52A696] bg-[#1F4E46]/10 dark:bg-[#52A696]/15'
-                    : 'text-[#5A564D] dark:text-[#B5B0A4] hover:bg-[#EFEBE2] dark:hover:bg-[#272522]'
-                }`}
-              >
-                <Bookmark className={`w-4 h-4 ${activePage.bookmarked ? 'fill-current' : ''}`} />
-              </button>
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={() => void handleToggleBookmark()}
+                  title={activePage.bookmarked ? t.bookmarked : t.bookmarkPage}
+                  aria-label={t.bookmarkPage}
+                  className={`min-h-[36px] min-w-[36px] rounded-xl flex items-center justify-center transition-colors ${
+                    activePage.bookmarked
+                      ? 'text-[#1F4E46] dark:text-[#52A696] bg-[#1F4E46]/10 dark:bg-[#52A696]/15'
+                      : 'text-[#5A564D] dark:text-[#B5B0A4] hover:bg-[#EFEBE2] dark:hover:bg-[#272522]'
+                  }`}
+                >
+                  <Bookmark className={`w-4 h-4 ${activePage.bookmarked ? 'fill-current' : ''}`} />
+                </button>
+              )}
 
               <button
                 type="button"
@@ -1271,17 +1441,19 @@ export const NotebookEditor: React.FC<Props> = ({
                 <Search className="w-4 h-4" />
               </button>
 
-              <button
-                type="button"
-                onClick={() => setTemplateSheet({ open: true, mode: 'add' })}
-                title={t.addPage}
-                aria-label={t.addPage}
-                className="min-h-[36px] min-w-[36px] rounded-xl flex items-center justify-center text-[#5A564D] dark:text-[#B5B0A4] hover:bg-[#EFEBE2] dark:hover:bg-[#272522]"
-              >
-                <Plus className="w-4 h-4" />
-              </button>
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={() => setTemplateSheet({ open: true, mode: 'add' })}
+                  title={t.addPage}
+                  aria-label={t.addPage}
+                  className="min-h-[36px] min-w-[36px] rounded-xl flex items-center justify-center text-[#5A564D] dark:text-[#B5B0A4] hover:bg-[#EFEBE2] dark:hover:bg-[#272522]"
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+              )}
 
-              {/* Dedicated Export / Share Menu (1-tap PNG / PDF) */}
+              {/* Share, Collaborate & Export Menu */}
               <div className="relative">
                 <button
                   type="button"
@@ -1290,8 +1462,8 @@ export const NotebookEditor: React.FC<Props> = ({
                     setMoreMenuOpen(false);
                   }}
                   disabled={exporting}
-                  title={t.exportTitle}
-                  aria-label={t.exportTitle}
+                  title={isOwner ? t.shareAndCollaborate : t.exportTitle}
+                  aria-label={isOwner ? t.shareAndCollaborate : t.exportTitle}
                   className={`min-h-[36px] min-w-[36px] rounded-xl flex items-center justify-center transition-colors ${
                     exportMenuOpen
                       ? 'text-[#1F4E46] dark:text-[#52A696] bg-[#1F4E46]/10 dark:bg-[#52A696]/15'
@@ -1307,7 +1479,23 @@ export const NotebookEditor: React.FC<Props> = ({
                 {exportMenuOpen && (
                   <>
                     <div className="fixed inset-0 z-30" onClick={() => setExportMenuOpen(false)} />
-                    <div className="absolute right-0 top-10 z-40 w-56 rounded-2xl border border-[#DED9CD] dark:border-[#2E2C28] bg-[#FDFCF9] dark:bg-[#1E1D1B] shadow-2xl py-1.5 text-sm">
+                    <div className="absolute right-0 top-10 z-40 w-60 rounded-2xl border border-[#DED9CD] dark:border-[#2E2C28] bg-[#FDFCF9] dark:bg-[#1E1D1B] shadow-2xl py-1.5 text-sm">
+                      {isOwner && user && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setExportMenuOpen(false);
+                              setShareModalOpen(true);
+                            }}
+                            className="w-full px-3.5 py-2.5 text-left flex items-center gap-2.5 font-medium text-[#1F4E46] dark:text-[#78C7B8] hover:bg-[#F2EFE7] dark:hover:bg-[#2A2825]"
+                          >
+                            <Users className="w-4 h-4" />
+                            <span>{t.shareAndCollaborate}</span>
+                          </button>
+                          <div className="my-1 border-t border-[#EAE6DC] dark:border-[#2C2A26]" />
+                        </>
+                      )}
                       <button
                         type="button"
                         onClick={() => void handleExportPng()}
@@ -1357,7 +1545,9 @@ export const NotebookEditor: React.FC<Props> = ({
                   currentRotation={activePage.rotation ?? 0}
                   canDeletePage={mergedPages.length > 1}
                   hasCopiedPage={Boolean(copiedPage)}
-                  readOnly={readOnly}
+                  readOnly={effectiveReadOnly}
+                  canEdit={canEdit}
+                  canRename={isOwner}
                   alignObjects={alignObjects}
                   showStickyNotes={showStickyNotes}
                   scrollDirection={scrollDirection}
@@ -1394,7 +1584,7 @@ export const NotebookEditor: React.FC<Props> = ({
         </div>
       </header>
 
-      {/* Row 2: Single-Row GoodNotes Compact Icon-Only Writing Toolbar OR Calm Read-Only Bar */}
+      {/* Row 2: Single-Row GoodNotes Compact Icon-Only Writing Toolbar OR Calm Read-Only / Viewer Bar */}
       <div className="relative shrink-0 border-b border-[#DED9CD] dark:border-[#262522] bg-[#F8F6F0] dark:bg-[#151513] z-20">
         {/* Stable native image file input */}
         <input
@@ -1406,7 +1596,7 @@ export const NotebookEditor: React.FC<Props> = ({
           className="sr-only"
         />
 
-        {readOnly ? (
+        {effectiveReadOnly ? (
           <div className="h-12 px-2 sm:px-3.5 flex items-center justify-between gap-2">
             <button
               type="button"
@@ -1416,7 +1606,7 @@ export const NotebookEditor: React.FC<Props> = ({
               }}
               title={t.pagesDrawerTitle}
               aria-label={t.pagesDrawerTitle}
-              className={`min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center transition-colors ${
+              className={`min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center transition-colors shrink-0 ${
                 pagesDrawerOpen
                   ? 'bg-[#1F4E46]/12 dark:bg-[#52A696]/20 text-[#1F4E46] dark:text-[#78C7B8]'
                   : 'text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522]'
@@ -1427,16 +1617,49 @@ export const NotebookEditor: React.FC<Props> = ({
 
             <div className="flex items-center gap-2 min-w-0 text-xs font-medium text-[#1F4E46] dark:text-[#78C7B8]">
               <BookOpen className="w-4 h-4 shrink-0" />
-              <span className="truncate">{t.readOnlyActiveBanner}</span>
+              <span className="truncate">
+                {canSignInToEdit && onRequestSignIn
+                  ? t.signInToEditBanner
+                  : !canEdit
+                    ? t.viewerModeBanner
+                    : t.readOnlyActiveBanner}
+              </span>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setReadOnly(false)}
-              className="min-h-[34px] px-3.5 rounded-xl bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917] text-xs font-semibold shrink-0 hover:opacity-92 transition-opacity"
-            >
-              {t.exitReadOnly}
-            </button>
+            {canSignInToEdit && onRequestSignIn ? (
+              <button
+                type="button"
+                disabled={signingInToEdit}
+                onClick={async () => {
+                  setSigningInToEdit(true);
+                  try {
+                    await onRequestSignIn();
+                  } finally {
+                    setSigningInToEdit(false);
+                  }
+                }}
+                className="min-h-[34px] px-3.5 rounded-xl bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917] text-xs font-semibold shrink-0 hover:opacity-92 disabled:opacity-60 inline-flex items-center gap-1.5 transition-opacity"
+              >
+                {signingInToEdit ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <LogIn className="w-3.5 h-3.5" />
+                )}
+                <span>{t.signInToEditBtn}</span>
+              </button>
+            ) : canEdit ? (
+              <button
+                type="button"
+                onClick={() => setReadOnly(false)}
+                className="min-h-[34px] px-3.5 rounded-xl bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917] text-xs font-semibold shrink-0 hover:opacity-92 transition-opacity"
+              >
+                {t.exitReadOnly}
+              </button>
+            ) : (
+              <span className="text-[11px] font-medium text-[#757066] dark:text-[#969186] shrink-0 px-2">
+                {t.roleViewer}
+              </span>
+            )}
           </div>
         ) : (
           <div className="h-12 px-2 sm:px-3.5 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
@@ -1949,7 +2172,7 @@ export const NotebookEditor: React.FC<Props> = ({
             activePageId={activePage.id}
             scrollRequest={scrollRequest}
             scrollDirection={scrollDirection}
-            readOnly={readOnly}
+            readOnly={effectiveReadOnly}
             alignObjects={alignObjects}
             showStickyNotes={showStickyNotes}
             tool={tool}
@@ -1970,8 +2193,8 @@ export const NotebookEditor: React.FC<Props> = ({
             stickyColor={stickyColor}
             palmRejection={palmRejection}
             zoom={zoom}
-            canUndo={activeUndoStack.length > 0}
-            canRedo={activeRedoStack.length > 0}
+            canUndo={canEdit && activeUndoStack.length > 0}
+            canRedo={canEdit && activeRedoStack.length > 0}
             t={t}
             onZoomChange={setZoom}
             onUndo={handleUndo}
@@ -2046,7 +2269,7 @@ export const NotebookEditor: React.FC<Props> = ({
                     <p className="text-xs text-[#6E6A60] dark:text-[#969186]">
                       {t.noOutlineEntries}
                     </p>
-                    {activePage && (
+                    {canEdit && activePage && (
                       <button
                         type="button"
                         onClick={() => setOutlineTargetPage(activePage)}
@@ -2084,15 +2307,17 @@ export const NotebookEditor: React.FC<Props> = ({
                               {t.pageLabel} {p.pageNumber}
                             </span>
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => setOutlineTargetPage(p)}
-                            title={t.editOutlineEntry}
-                            aria-label={t.editOutlineEntry}
-                            className="p-1.5 rounded-lg text-[#757066] dark:text-[#969186] hover:bg-[#E7E2D7] dark:hover:bg-[#312F2B] shrink-0"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                          </button>
+                          {canEdit && (
+                            <button
+                              type="button"
+                              onClick={() => setOutlineTargetPage(p)}
+                              title={t.editOutlineEntry}
+                              aria-label={t.editOutlineEntry}
+                              className="p-1.5 rounded-lg text-[#757066] dark:text-[#969186] hover:bg-[#E7E2D7] dark:hover:bg-[#312F2B] shrink-0"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
                       );
                     })}
@@ -2110,7 +2335,7 @@ export const NotebookEditor: React.FC<Props> = ({
                       notebookId={notebook.id}
                       page={p}
                       active={activePage?.id === p.id}
-                      canDelete={mergedPages.length > 1}
+                      canDelete={canEdit && mergedPages.length > 1}
                       onSelect={() => {
                         jumpToPage(p.id);
                         if (window.innerWidth < 768) setPagesDrawerOpen(false);
@@ -2122,16 +2347,18 @@ export const NotebookEditor: React.FC<Props> = ({
               )}
             </div>
 
-            <div className="p-3 border-t border-[#EAE6DC] dark:border-[#262522]">
-              <button
-                type="button"
-                onClick={() => setTemplateSheet({ open: true, mode: 'add' })}
-                className="w-full min-h-[42px] rounded-xl bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917] text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:opacity-92"
-              >
-                <Plus className="w-4 h-4" />
-                <span>{t.addPage}</span>
-              </button>
-            </div>
+            {canEdit && (
+              <div className="p-3 border-t border-[#EAE6DC] dark:border-[#262522]">
+                <button
+                  type="button"
+                  onClick={() => setTemplateSheet({ open: true, mode: 'add' })}
+                  className="w-full min-h-[42px] rounded-xl bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917] text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:opacity-92"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>{t.addPage}</span>
+                </button>
+              </div>
+            )}
           </aside>
         )}
 
@@ -2309,6 +2536,17 @@ export const NotebookEditor: React.FC<Props> = ({
         onReset={() => setToolbarConfig(DEFAULT_TOOLBAR_CONFIG)}
         onClose={() => setToolbarCustomOpen(false)}
       />
+
+      {isOwner && user && (
+        <ShareNotebookModal
+          open={shareModalOpen}
+          user={user}
+          notebook={notebook}
+          t={t}
+          onClose={() => setShareModalOpen(false)}
+          onNotice={showTransientNotice}
+        />
+      )}
     </div>
   );
 };

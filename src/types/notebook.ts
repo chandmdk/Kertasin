@@ -128,6 +128,10 @@ export interface FolderItem {
   updatedAt?: unknown;
 }
 
+export type LinkAccessLevel = 'off' | 'viewer' | 'editor';
+export type CollaboratorRole = 'viewer' | 'editor';
+export type AccessRole = 'owner' | 'editor' | 'viewer';
+
 export interface NotebookItem {
   id: string;
   ownerId: string;
@@ -142,8 +146,52 @@ export interface NotebookItem {
   isFavorite: boolean;
   pageCount: number;
   searchPreview: string;
+  linkAccess?: LinkAccessLevel;
+  shareToken?: string;
+  ownerDisplayName?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
+}
+
+export interface ShareLinkRecord {
+  token: string;
+  ownerId: string;
+  ownerName: string;
+  notebookId: string;
+  notebookTitle: string;
+  role: CollaboratorRole;
+  active: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface CollaborationRecord {
+  id: string;
+  ownerId: string;
+  ownerName: string;
+  notebookId: string;
+  notebookTitle: string;
+  notebookType: 'notebook' | 'pdf';
+  coverStyle: string;
+  coverColor: string;
+  coverPattern: CoverPattern;
+  defaultTemplate: PaperTemplate;
+  pageCount: number;
+  inviteeEmail: string;
+  role: CollaboratorRole;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface PresenceRecord {
+  uid: string;
+  notebookId: string;
+  displayName: string;
+  photoURL: string;
+  color: string;
+  activePageNumber: number;
+  role: AccessRole;
+  lastSeenAt?: unknown;
 }
 
 export type PageRotation = 0 | 90 | 180 | 270;
@@ -196,6 +244,7 @@ export interface NotebookPage {
 export const BLUEPRINT_LIMITS = {
   ID_PATTERN: /^[a-zA-Z0-9_-]+$/,
   MAX_ID_LENGTH: 128,
+  MAX_SHARE_TOKEN: 64,
   MAX_DISPLAY_NAME: 120,
   MAX_EMAIL: 200,
   MAX_PHOTO_URL: 500,

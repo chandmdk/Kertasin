@@ -16,6 +16,13 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    function hasVerifiedEmail() {
+      return isVerified() &&
+        request.auth.token.email is string &&
+        request.auth.token.email.size() >= 3 &&
+        request.auth.token.email.size() <= 200;
+    }
+
     function isOwner(userId) {
       return isSignedIn() && request.auth.uid == userId;
     }
@@ -26,6 +33,21 @@ service cloud.firestore {
 
     function isValidOptionalId(id) {
       return id is string && (id.size() == 0 || (id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$')));
+    }
+
+    function isValidShareToken(token) {
+      return token is string && token.size() >= 12 && token.size() <= 64 && token.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidOptionalShareToken(token) {
+      return token is string && (token.size() == 0 || isValidShareToken(token));
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() >= 3 &&
+        email.size() <= 200 &&
+        email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$');
     }
 
     function incoming() {
@@ -48,6 +70,62 @@ service cloud.firestore {
 
     function isValidCoverPattern(p) {
       return p is string && p.size() <= 32 && p in ['solid', 'grid', 'lines', 'dots', 'linen', 'photo'];
+    }
+
+    function isValidLinkAccess(mode) {
+      return mode is string && mode.size() <= 16 && mode in ['off', 'viewer', 'editor'];
+    }
+
+    function isValidCollabRole(role) {
+      return role is string && role.size() <= 16 && role in ['viewer', 'editor'];
+    }
+
+    // --- Collaboration & Link Access Master Gates ---
+    function emailKey(email) {
+      return email.lower().replace('[^a-z0-9]', '_');
+    }
+
+    function collabPathForAuth(notebookId) {
+      return /databases/$(database)/documents/collaborations/$(notebookId + '__' + emailKey(request.auth.token.email));
+    }
+
+    function hasCollabRead(ownerId, notebookId) {
+      return hasVerifiedEmail() &&
+        exists(collabPathForAuth(notebookId)) &&
+        get(collabPathForAuth(notebookId)).data.ownerId == ownerId &&
+        get(collabPathForAuth(notebookId)).data.notebookId == notebookId &&
+        get(collabPathForAuth(notebookId)).data.inviteeEmail == request.auth.token.email.lower();
+    }
+
+    function hasCollabEdit(ownerId, notebookId) {
+      return hasCollabRead(ownerId, notebookId) &&
+        get(collabPathForAuth(notebookId)).data.role == 'editor';
+    }
+
+    function parentNotebook(userId, notebookId) {
+      return get(/databases/$(database)/documents/users/$(userId)/notebooks/$(notebookId)).data;
+    }
+
+    function isLinkReadable(nbData) {
+      return ('linkAccess' in nbData) && (nbData.linkAccess in ['viewer', 'editor']);
+    }
+
+    function isLinkEditable(nbData) {
+      return ('linkAccess' in nbData) && nbData.linkAccess == 'editor';
+    }
+
+    function canReadNotebookSubresource(userId, notebookId) {
+      return isOwner(userId) ||
+        isLinkReadable(parentNotebook(userId, notebookId)) ||
+        hasCollabRead(userId, notebookId);
+    }
+
+    function canEditNotebookSubresource(userId, notebookId) {
+      return isVerified() && (
+        isOwner(userId) ||
+        isLinkEditable(parentNotebook(userId, notebookId)) ||
+        hasCollabEdit(userId, notebookId)
+      );
     }
 
     // --- Entity Validation Blueprints ---
@@ -78,7 +156,7 @@ service cloud.firestore {
     function isValidNotebook(data, userId, notebookId) {
       return data.id is string && isValidId(data.id) && data.id == notebookId &&
         data.ownerId is string && isValidId(data.ownerId) &&
-        data.ownerId == userId && data.ownerId == request.auth.uid &&
+        data.ownerId == userId &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
         data.type is string && data.type.size() <= 16 && data.type in ['notebook', 'pdf'] &&
         isValidOptionalId(data.folderId) &&
@@ -90,6 +168,9 @@ service cloud.firestore {
         data.isFavorite is bool &&
         data.pageCount is int && data.pageCount >= 0 && data.pageCount <= 500 &&
         data.searchPreview is string && data.searchPreview.size() <= 2000 &&
+        (!('linkAccess' in data) || isValidLinkAccess(data.linkAccess)) &&
+        (!('shareToken' in data) || isValidOptionalShareToken(data.shareToken)) &&
+        (!('ownerDisplayName' in data) || (data.ownerDisplayName is string && data.ownerDisplayName.size() <= 120)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -97,7 +178,7 @@ service cloud.firestore {
     function isValidPage(data, userId, notebookId, pageId) {
       return data.id is string && isValidId(data.id) && data.id == pageId &&
         data.ownerId is string && isValidId(data.ownerId) &&
-        data.ownerId == userId && data.ownerId == request.auth.uid &&
+        data.ownerId == userId &&
         data.notebookId is string && isValidId(data.notebookId) && data.notebookId == notebookId &&
         data.pageNumber is int && data.pageNumber >= 1 && data.pageNumber <= 500 &&
         isValidTemplate(data.template) &&
@@ -121,6 +202,140 @@ service cloud.firestore {
         data.pdfPageIndex is int && data.pdfPageIndex >= -1 && data.pdfPageIndex <= 500 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
+    }
+
+    function isValidPresence(data, notebookId, memberUid) {
+      return data.uid is string && isValidId(data.uid) &&
+        data.uid == memberUid &&
+        data.uid == request.auth.uid &&
+        data.notebookId is string && isValidId(data.notebookId) && data.notebookId == notebookId &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.photoURL is string && data.photoURL.size() <= 500 &&
+        data.color is string && data.color.size() >= 1 && data.color.size() <= 24 &&
+        data.activePageNumber is int && data.activePageNumber >= 1 && data.activePageNumber <= 500 &&
+        data.role is string && data.role.size() <= 16 && data.role in ['owner', 'editor', 'viewer'] &&
+        data.lastSeenAt is timestamp;
+    }
+
+    function isValidShareLink(data, shareToken) {
+      return data.token is string && isValidShareToken(data.token) && data.token == shareToken &&
+        data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid &&
+        data.ownerName is string && data.ownerName.size() <= 120 &&
+        data.notebookId is string && isValidId(data.notebookId) &&
+        data.notebookTitle is string && data.notebookTitle.size() >= 1 && data.notebookTitle.size() <= 120 &&
+        isValidCollabRole(data.role) &&
+        data.active is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCollaboration(data, collabId) {
+      return data.id is string && isValidId(data.id) && data.id == collabId &&
+        data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid &&
+        data.ownerName is string && data.ownerName.size() <= 120 &&
+        data.notebookId is string && isValidId(data.notebookId) &&
+        data.notebookTitle is string && data.notebookTitle.size() >= 1 && data.notebookTitle.size() <= 120 &&
+        data.notebookType is string && data.notebookType.size() <= 16 && data.notebookType in ['notebook', 'pdf'] &&
+        data.coverStyle is string && data.coverStyle.size() >= 1 && data.coverStyle.size() <= 40 &&
+        data.coverColor is string && data.coverColor.size() >= 1 && data.coverColor.size() <= 24 &&
+        isValidCoverPattern(data.coverPattern) &&
+        isValidTemplate(data.defaultTemplate) &&
+        data.pageCount is int && data.pageCount >= 0 && data.pageCount <= 500 &&
+        isValidEmail(data.inviteeEmail) &&
+        data.inviteeEmail == data.inviteeEmail.lower() &&
+        isValidCollabRole(data.role) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // --- Collection: /shareLinks/{shareToken} (Public Token Lookup, Zero PII, Never Listable) ---
+    match /shareLinks/{shareToken} {
+      allow get: if isValidShareToken(shareToken);
+      allow list: if false;
+
+      allow create: if isVerified() &&
+        isValidShareToken(shareToken) &&
+        incoming().keys().hasAll([
+          'token', 'ownerId', 'ownerName', 'notebookId', 'notebookTitle', 'role', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'token', 'ownerId', 'ownerName', 'notebookId', 'notebookTitle', 'role', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidShareLink(incoming(), shareToken) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)/notebooks/$(incoming().notebookId)).data.ownerId == request.auth.uid;
+
+      allow update: if isVerified() &&
+        isValidShareToken(shareToken) &&
+        existing().ownerId == request.auth.uid &&
+        isValidShareLink(incoming(), shareToken) &&
+        incoming().token == existing().token &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().notebookId == existing().notebookId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['role', 'active', 'notebookTitle', 'ownerName', 'updatedAt'])
+        );
+
+      allow delete: if isVerified() &&
+        isValidShareToken(shareToken) &&
+        (resource == null || existing().ownerId == request.auth.uid);
+    }
+
+    // --- Collection: /collaborations/{collabId} (PII Isolated to Owner & Verified Invitee) ---
+    match /collaborations/{collabId} {
+      allow get: if isVerified() &&
+        isValidId(collabId) &&
+        resource != null && (
+          existing().ownerId == request.auth.uid ||
+          (hasVerifiedEmail() && existing().inviteeEmail == request.auth.token.email.lower())
+        );
+
+      allow list: if isVerified() && (
+        resource.data.ownerId == request.auth.uid ||
+        (hasVerifiedEmail() && resource.data.inviteeEmail == request.auth.token.email.lower())
+      );
+
+      allow create: if isVerified() &&
+        isValidId(collabId) &&
+        incoming().keys().hasAll([
+          'id', 'ownerId', 'ownerName', 'notebookId', 'notebookTitle', 'notebookType',
+          'coverStyle', 'coverColor', 'coverPattern', 'defaultTemplate', 'pageCount',
+          'inviteeEmail', 'role', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'id', 'ownerId', 'ownerName', 'notebookId', 'notebookTitle', 'notebookType',
+          'coverStyle', 'coverColor', 'coverPattern', 'defaultTemplate', 'pageCount',
+          'inviteeEmail', 'role', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidCollaboration(incoming(), collabId) &&
+        collabId == (incoming().notebookId + '__' + emailKey(incoming().inviteeEmail)) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)/notebooks/$(incoming().notebookId)).data.ownerId == request.auth.uid;
+
+      allow update: if isVerified() &&
+        isValidId(collabId) &&
+        existing().ownerId == request.auth.uid &&
+        isValidCollaboration(incoming(), collabId) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().notebookId == existing().notebookId &&
+        incoming().inviteeEmail == existing().inviteeEmail &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'role', 'notebookTitle', 'coverStyle', 'coverColor', 'coverPattern', 'pageCount', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isVerified() &&
+        isValidId(collabId) && (
+          resource == null ||
+          existing().ownerId == request.auth.uid ||
+          (hasVerifiedEmail() && existing().inviteeEmail == request.auth.token.email.lower())
+        );
     }
 
     // --- Collection: /users/{userId} (PII Isolated to Owner) ---
@@ -190,8 +405,10 @@ service cloud.firestore {
 
       // --- Subcollection: /users/{userId}/notebooks/{notebookId} ---
       match /notebooks/{notebookId} {
-        allow get: if isValidId(userId) && isValidId(notebookId) && isOwner(userId) &&
-          (resource == null || resource.data.ownerId == request.auth.uid);
+        allow get: if isValidId(userId) && isValidId(notebookId) && (
+          isOwner(userId) ||
+          (resource != null && (isLinkReadable(existing()) || hasCollabRead(userId, notebookId)))
+        );
         allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
 
         allow create: if isVerified() &&
@@ -206,31 +423,37 @@ service cloud.firestore {
           incoming().keys().hasOnly([
             'id', 'ownerId', 'title', 'type', 'folderId', 'coverStyle', 'coverColor',
             'coverPattern', 'defaultTemplate', 'defaultPaperColor', 'isFavorite',
-            'pageCount', 'searchPreview', 'createdAt', 'updatedAt'
+            'pageCount', 'searchPreview', 'linkAccess', 'shareToken', 'ownerDisplayName',
+            'createdAt', 'updatedAt'
           ]) &&
           isValidNotebook(incoming(), userId, notebookId) &&
+          incoming().ownerId == request.auth.uid &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time;
 
         allow update: if isVerified() &&
           isValidId(userId) &&
           isValidId(notebookId) &&
-          isOwner(userId) &&
           isValidNotebook(incoming(), userId, notebookId) &&
           incoming().id == existing().id &&
           incoming().ownerId == existing().ownerId &&
           incoming().type == existing().type &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time && (
-            // Action: Edit Notebook Details & Cover
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'title', 'folderId', 'coverStyle', 'coverColor', 'coverPattern',
-              'defaultTemplate', 'defaultPaperColor', 'updatedAt'
-            ]) ||
-            // Action: Toggle Favorite
-            incoming().diff(existing()).affectedKeys().hasOnly(['isFavorite', 'updatedAt']) ||
-            // Action: Update Page Count & Search Index
-            incoming().diff(existing()).affectedKeys().hasOnly(['pageCount', 'searchPreview', 'updatedAt'])
+            // Tier 1 (Owner): Edit Notebook Details, Cover, Favorite, Sharing, or Index
+            (isOwner(userId) && (
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'title', 'folderId', 'coverStyle', 'coverColor', 'coverPattern',
+                'defaultTemplate', 'defaultPaperColor', 'updatedAt'
+              ]) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['isFavorite', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['linkAccess', 'shareToken', 'ownerDisplayName', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['pageCount', 'searchPreview', 'updatedAt'])
+            )) ||
+            // Tier 2 (Verified Editor Collaborator / Link Editor): Update Page Count & Search Index only
+            ((isLinkEditable(existing()) || hasCollabEdit(userId, notebookId)) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['pageCount', 'searchPreview', 'updatedAt'])
+            )
           );
 
         allow delete: if isVerified() &&
@@ -242,15 +465,15 @@ service cloud.firestore {
         // --- Subcollection: /users/{userId}/notebooks/{notebookId}/pages/{pageId} ---
         match /pages/{pageId} {
           allow get: if isValidId(userId) && isValidId(notebookId) && isValidId(pageId) &&
-            isOwner(userId) && (resource == null || resource.data.ownerId == request.auth.uid);
+            canReadNotebookSubresource(userId, notebookId);
           allow list: if isValidId(userId) && isValidId(notebookId) &&
-            isOwner(userId) && resource.data.ownerId == request.auth.uid;
+            resource.data.ownerId == userId &&
+            canReadNotebookSubresource(userId, notebookId);
 
           allow create: if isVerified() &&
             isValidId(userId) &&
             isValidId(notebookId) &&
             isValidId(pageId) &&
-            isOwner(userId) &&
             incoming().keys().hasAll([
               'id', 'ownerId', 'notebookId', 'pageNumber', 'template', 'paperColor',
               'width', 'height', 'bookmarked', 'strokes', 'shapes', 'textBoxes',
@@ -264,23 +487,25 @@ service cloud.firestore {
             ]) &&
             isValidPage(incoming(), userId, notebookId, pageId) &&
             incoming().createdAt == request.time &&
-            incoming().updatedAt == request.time &&
-            // Master Gate: Parent notebook must exist (supports atomic batch creation)
-            getAfter(/databases/$(database)/documents/users/$(userId)/notebooks/$(notebookId)).data.ownerId == request.auth.uid;
+            incoming().updatedAt == request.time && (
+              // Owner atomic notebook+page creation or normal owner creation
+              (isOwner(userId) && getAfter(/databases/$(database)/documents/users/$(userId)/notebooks/$(notebookId)).data.ownerId == request.auth.uid) ||
+              // Collaborator / Link Editor page addition
+              isLinkEditable(parentNotebook(userId, notebookId)) ||
+              hasCollabEdit(userId, notebookId)
+            );
 
           allow update: if isVerified() &&
             isValidId(userId) &&
             isValidId(notebookId) &&
             isValidId(pageId) &&
-            isOwner(userId) &&
             isValidPage(incoming(), userId, notebookId, pageId) &&
             incoming().id == existing().id &&
             incoming().ownerId == existing().ownerId &&
             incoming().notebookId == existing().notebookId &&
             incoming().createdAt == existing().createdAt &&
             incoming().updatedAt == request.time &&
-            // Master Gate: Parent notebook must still belong to user
-            get(/databases/$(database)/documents/users/$(userId)/notebooks/$(notebookId)).data.ownerId == request.auth.uid && (
+            canEditNotebookSubresource(userId, notebookId) && (
               // Action: Save Canvas Annotations & OCR Text
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'strokes', 'shapes', 'textBoxes', 'tapes', 'stickyNotes', 'images', 'recognizedText', 'updatedAt'
@@ -299,8 +524,54 @@ service cloud.firestore {
             isValidId(userId) &&
             isValidId(notebookId) &&
             isValidId(pageId) &&
-            isOwner(userId) &&
-            (resource == null || resource.data.ownerId == request.auth.uid);
+            canEditNotebookSubresource(userId, notebookId);
+        }
+
+        // --- Subcollection: /users/{userId}/notebooks/{notebookId}/presence/{memberUid} ---
+        match /presence/{memberUid} {
+          allow get: if isValidId(userId) && isValidId(notebookId) && isValidId(memberUid) &&
+            canReadNotebookSubresource(userId, notebookId);
+          allow list: if isValidId(userId) && isValidId(notebookId) &&
+            resource.data.notebookId == notebookId &&
+            canReadNotebookSubresource(userId, notebookId);
+
+          allow create: if isVerified() &&
+            isValidId(userId) &&
+            isValidId(notebookId) &&
+            isValidId(memberUid) &&
+            request.auth.uid == memberUid &&
+            incoming().keys().hasAll([
+              'uid', 'notebookId', 'displayName', 'photoURL', 'color', 'activePageNumber', 'role', 'lastSeenAt'
+            ]) &&
+            incoming().keys().hasOnly([
+              'uid', 'notebookId', 'displayName', 'photoURL', 'color', 'activePageNumber', 'role', 'lastSeenAt'
+            ]) &&
+            isValidPresence(incoming(), notebookId, memberUid) &&
+            incoming().lastSeenAt == request.time &&
+            canReadNotebookSubresource(userId, notebookId);
+
+          allow update: if isVerified() &&
+            isValidId(userId) &&
+            isValidId(notebookId) &&
+            isValidId(memberUid) &&
+            request.auth.uid == memberUid &&
+            isValidPresence(incoming(), notebookId, memberUid) &&
+            incoming().uid == existing().uid &&
+            incoming().notebookId == existing().notebookId &&
+            incoming().lastSeenAt == request.time &&
+            canReadNotebookSubresource(userId, notebookId) && (
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'displayName', 'photoURL', 'color', 'activePageNumber', 'role', 'lastSeenAt'
+              ])
+            );
+
+          allow delete: if isVerified() &&
+            isValidId(userId) &&
+            isValidId(notebookId) &&
+            isValidId(memberUid) && (
+              request.auth.uid == memberUid ||
+              isOwner(userId)
+            );
         }
       }
     }

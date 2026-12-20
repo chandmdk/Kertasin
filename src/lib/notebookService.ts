@@ -513,6 +513,30 @@ export async function deleteNotebook(uid: string, notebookId: string): Promise<v
       await Promise.all([batch.commit(), ...cacheCleanups]);
     }
 
+    // Clean up any active share link and email collaboration grants for this notebook
+    try {
+      const nbSnap = await getDoc(doc(db, 'users', uid, 'notebooks', notebookId));
+      const nbData = nbSnap.exists() ? (nbSnap.data() as NotebookItem) : null;
+      if (nbData?.shareToken) {
+        await deleteDoc(doc(db, 'shareLinks', nbData.shareToken)).catch(() => {});
+      }
+      const collabsSnap = await getDocs(
+        query(collection(db, 'collaborations'), where('ownerId', '==', uid), limit(150)),
+      );
+      const matchingCollabs = collabsSnap.docs.filter(
+        (d) => (d.data() as { notebookId?: string }).notebookId === notebookId,
+      );
+      if (matchingCollabs.length > 0) {
+        const cBatch = writeBatch(db);
+        for (const cDoc of matchingCollabs) {
+          cBatch.delete(cDoc.ref);
+        }
+        await cBatch.commit();
+      }
+    } catch {
+      // Proceed with notebook deletion even if auxiliary cleanup encounters an empty path
+    }
+
     await deleteDoc(doc(db, 'users', uid, 'notebooks', notebookId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, notebookPath);

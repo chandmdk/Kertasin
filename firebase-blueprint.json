@@ -147,6 +147,21 @@
           "type": "string",
           "maxLength": 2000
         },
+        "linkAccess": {
+          "type": "string",
+          "enum": ["off", "viewer", "editor"],
+          "description": "Optional link-sharing permission level."
+        },
+        "shareToken": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Optional active secret share token mapped in /shareLinks."
+        },
+        "ownerDisplayName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional display name of the notebook owner for shared views."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -290,6 +305,193 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ShareLink": {
+      "title": "ShareLink",
+      "description": "Public token lookup mapping an unpredictable share token to a notebook without exposing owner email PII.",
+      "type": "object",
+      "properties": {
+        "token": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "notebookId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "notebookTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["viewer", "editor"]
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["token", "ownerId", "ownerName", "notebookId", "notebookTitle", "role", "active", "createdAt", "updatedAt"]
+    },
+    "Collaboration": {
+      "title": "Collaboration",
+      "description": "Account-based collaboration grant linking a notebook to a verified invitee email with viewer or editor role.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "notebookId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "notebookTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "notebookType": {
+          "type": "string",
+          "enum": ["notebook", "pdf"]
+        },
+        "coverStyle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "coverColor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "coverPattern": {
+          "type": "string",
+          "enum": ["solid", "grid", "lines", "dots", "linen", "photo"]
+        },
+        "defaultTemplate": {
+          "type": "string",
+          "enum": ["blank", "ruled-wide", "ruled-narrow", "grid", "dotted", "cornell", "planner", "music"]
+        },
+        "pageCount": {
+          "type": "integer"
+        },
+        "inviteeEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "role": {
+          "type": "string",
+          "enum": ["viewer", "editor"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "ownerName",
+        "notebookId",
+        "notebookTitle",
+        "notebookType",
+        "coverStyle",
+        "coverColor",
+        "coverPattern",
+        "defaultTemplate",
+        "pageCount",
+        "inviteeEmail",
+        "role",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Presence": {
+      "title": "Presence",
+      "description": "Live active collaborator presence heartbeat inside a notebook.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "notebookId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "color": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "activePageNumber": {
+          "type": "integer"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "editor", "viewer"]
+        },
+        "lastSeenAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "notebookId", "displayName", "photoURL", "color", "activePageNumber", "role", "lastSeenAt"]
     }
   },
   "firestore": {
@@ -303,11 +505,23 @@
     },
     "/users/{userId}/notebooks/{notebookId}": {
       "schema": { "$ref": "#/entities/Notebook" },
-      "description": "Notebooks and imported PDF documents owned by the user."
+      "description": "Notebooks and imported PDF documents owned by the user, with optional sharing settings."
     },
     "/users/{userId}/notebooks/{notebookId}/pages/{pageId}": {
       "schema": { "$ref": "#/entities/NotebookPage" },
       "description": "Pages belonging to a notebook with vector annotations and templates."
+    },
+    "/users/{userId}/notebooks/{notebookId}/presence/{memberUid}": {
+      "schema": { "$ref": "#/entities/Presence" },
+      "description": "Live collaborator presence records for users currently viewing or editing a notebook."
+    },
+    "/shareLinks/{shareToken}": {
+      "schema": { "$ref": "#/entities/ShareLink" },
+      "description": "Unenumerable secret token lookup for link-based sharing (zero email PII)."
+    },
+    "/collaborations/{collabId}": {
+      "schema": { "$ref": "#/entities/Collaboration" },
+      "description": "Email-based collaboration grants readable only by the owner or the verified invitee."
     }
   }
 }
