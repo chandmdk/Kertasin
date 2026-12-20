@@ -111,6 +111,9 @@ service cloud.firestore {
         (data.shapes.size() == 0 || data.shapes[0] is map) &&
         data.textBoxes is list && data.textBoxes.size() <= 150 &&
         (data.textBoxes.size() == 0 || data.textBoxes[0] is map) &&
+        (!('tapes' in data) || (data.tapes is list && data.tapes.size() <= 80 && (data.tapes.size() == 0 || data.tapes[0] is map))) &&
+        (!('stickyNotes' in data) || (data.stickyNotes is list && data.stickyNotes.size() <= 40 && (data.stickyNotes.size() == 0 || data.stickyNotes[0] is map))) &&
+        (!('images' in data) || (data.images is list && data.images.size() <= 12 && (data.images.size() == 0 || data.images[0] is map))) &&
         data.recognizedText is string && data.recognizedText.size() <= 10000 &&
         data.pdfBgDataUrl is string && data.pdfBgDataUrl.size() <= 350000 &&
         data.pdfPageIndex is int && data.pdfPageIndex >= -1 && data.pdfPageIndex <= 500 &&
@@ -254,6 +257,7 @@ service cloud.firestore {
             incoming().keys().hasOnly([
               'id', 'ownerId', 'notebookId', 'pageNumber', 'template', 'paperColor',
               'width', 'height', 'bookmarked', 'strokes', 'shapes', 'textBoxes',
+              'tapes', 'stickyNotes', 'images',
               'recognizedText', 'pdfBgDataUrl', 'pdfPageIndex', 'createdAt', 'updatedAt'
             ]) &&
             isValidPage(incoming(), userId, notebookId, pageId) &&
@@ -277,7 +281,7 @@ service cloud.firestore {
             get(/databases/$(database)/documents/users/$(userId)/notebooks/$(notebookId)).data.ownerId == request.auth.uid && (
               // Action: Save Canvas Annotations & OCR Text
               incoming().diff(existing()).affectedKeys().hasOnly([
-                'strokes', 'shapes', 'textBoxes', 'recognizedText', 'updatedAt'
+                'strokes', 'shapes', 'textBoxes', 'tapes', 'stickyNotes', 'images', 'recognizedText', 'updatedAt'
               ]) ||
               // Action: Change Page Template / Paper Color
               incoming().diff(existing()).affectedKeys().hasOnly(['template', 'paperColor', 'updatedAt']) ||

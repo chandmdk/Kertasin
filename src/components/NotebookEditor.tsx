@@ -2,37 +2,37 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
   Bookmark,
-  ChevronLeft,
-  ChevronRight,
+  BoxSelect,
+  ChevronDown,
   CopyPlus,
-  Download,
   Eraser,
+  Eye,
+  EyeOff,
   FileDown,
+  FileSpreadsheet,
   Hand,
+  HandMetal,
   Highlighter,
   Image as ImageIcon,
+  ImagePlus,
   Lasso,
   LayoutGrid,
   Loader2,
   Moon,
+  MoreHorizontal,
   PenTool,
   Plus,
-  Redo2,
   Search,
-  Shapes,
   Sparkles,
+  StickyNote,
   Sun,
   Trash2,
   Type,
-  Undo2,
   X,
-  ZoomIn,
-  ZoomOut,
-  FileSpreadsheet,
-  HandMetal,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { NotebookCanvas } from './NotebookCanvas';
+import { STICKY_NOTE_COLORS, type PageContentSnapshot } from './PageSurface';
 import { PageThumbnail } from './PageThumbnail';
 import { TemplatePickerSheet } from './TemplatePickerSheet';
 import { OcrResultModal } from './OcrResultModal';
@@ -47,19 +47,23 @@ import {
   updatePageTemplate,
 } from '../lib/notebookService';
 import { renderStrokesForOcr } from '../lib/paperTemplates';
+import { compressImageFileForPage } from '../lib/shapeSnap';
 import { exportNotebookAsPdf, exportPageAsPng } from '../lib/pdfUtils';
 import type { Translations } from '../i18n/translations';
 import {
   BLUEPRINT_LIMITS,
   type LanguageCode,
+  type LassoFilter,
+  type LassoMode,
   type NotebookItem,
   type NotebookPage,
+  type PageImageData,
   type PaperColor,
   type PaperTemplate,
   type PenStyle,
-  type ShapeData,
   type ShapeKind,
   type StrokeData,
+  type TapePattern,
   type TextBoxData,
   type ThemeMode,
   type ToolType,
@@ -75,16 +79,108 @@ interface Props {
   onBack: () => void;
 }
 
-interface PageSnapshot {
-  strokes: StrokeData[];
-  shapes: ShapeData[];
-  textBoxes: TextBoxData[];
-}
-
 const PEN_COLORS = ['#1E1D1A', '#1F4E46', '#1D4ED8', '#B91C1C', '#A9793B', '#F2EFE9'];
 const HIGHLIGHTER_COLORS = ['#FDE047', '#86EFAC', '#93C5FD', '#F9A8D4', '#FDBA74'];
+const TAPE_COLORS = ['#F59E0B', '#3B82F6', '#10B981', '#EC4899'];
 const PEN_WIDTHS = [2, 3.5, 6];
 const HIGHLIGHTER_WIDTHS = [14, 22, 32];
+
+const DEFAULT_LASSO_FILTER: LassoFilter = {
+  handwriting: true,
+  images: true,
+  shapes: true,
+  textBoxes: true,
+  tapes: true,
+  stickyNotes: true,
+};
+
+/** Pure geometric SVG symbols for the Shape tool (zero text labels) */
+const ShapeSymbol: React.FC<{ kind: ShapeKind; className?: string }> = ({
+  kind,
+  className = 'w-5 h-5',
+}) => {
+  if (kind === 'line') {
+    return (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className={className}>
+        <line x1="5" y1="19" x2="19" y2="5" />
+      </svg>
+    );
+  }
+  if (kind === 'arrow') {
+    return (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
+        <line x1="5" y1="19" x2="19" y2="5" />
+        <polyline points="11 5 19 5 19 13" />
+      </svg>
+    );
+  }
+  if (kind === 'rectangle') {
+    return (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" className={className}>
+        <rect x="4" y="6" width="16" height="12" rx="1.5" />
+      </svg>
+    );
+  }
+  if (kind === 'ellipse') {
+    return (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={className}>
+        <circle cx="12" cy="12" r="7.5" />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" className={className}>
+      <polygon points="12 5 20 19 4 19" />
+    </svg>
+  );
+};
+
+/** Study Tape icon matching GoodNotes striped tape aesthetic */
+const StudyTapeIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className}>
+    <rect x="3" y="7" width="18" height="10" rx="2" />
+    <line x1="7" y1="17" x2="11" y2="7" />
+    <line x1="13" y1="17" x2="17" y2="7" />
+  </svg>
+);
+
+const ToggleSwitch: React.FC<{ checked: boolean; onChange: () => void; label: string }> = ({
+  checked,
+  onChange,
+  label,
+}) => (
+  <button
+    type="button"
+    role="switch"
+    aria-checked={checked}
+    onClick={onChange}
+    className="w-full flex items-center justify-between gap-3 py-1.5 text-left"
+  >
+    <span className="text-[13px] font-medium text-[#24221E] dark:text-[#EAE6DC]">{label}</span>
+    <span
+      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+        checked ? 'bg-[#1F4E46] dark:bg-[#52A696]' : 'bg-[#D6D1C6] dark:bg-[#3A3833]'
+      }`}
+    >
+      <span
+        className={`inline-block h-5 w-5 rounded-full bg-white shadow transition-transform ${
+          checked ? 'translate-x-5.5' : 'translate-x-0.5'
+        }`}
+      />
+    </span>
+  </button>
+);
+
+function snapshotFromPage(page: NotebookPage): PageContentSnapshot {
+  return {
+    strokes: page.strokes,
+    shapes: page.shapes,
+    textBoxes: page.textBoxes,
+    tapes: page.tapes ?? [],
+    stickyNotes: page.stickyNotes ?? [],
+    images: page.images ?? [],
+  };
+}
 
 export const NotebookEditor: React.FC<Props> = ({
   user,
@@ -98,12 +194,14 @@ export const NotebookEditor: React.FC<Props> = ({
   const [pages, setPages] = useState<NotebookPage[]>([]);
   const [loadingPages, setLoadingPages] = useState(true);
   const [activePageId, setActivePageId] = useState<string>('');
-  const [localDraft, setLocalDraft] = useState<PageSnapshot | null>(null);
+  const [scrollRequest, setScrollRequest] = useState<{ pageId: string; nonce: number } | null>(null);
+  const [draftsByPageId, setDraftsByPageId] = useState<Record<string, PageContentSnapshot>>({});
   const [syncState, setSyncState] = useState<'synced' | 'saving' | 'error'>('synced');
+  const [noticeText, setNoticeText] = useState<string>('');
 
-  // Undo / Redo per active page
-  const [undoStack, setUndoStack] = useState<PageSnapshot[]>([]);
-  const [redoStack, setRedoStack] = useState<PageSnapshot[]>([]);
+  // Per-page Undo / Redo stacks
+  const [undoByPageId, setUndoByPageId] = useState<Record<string, PageContentSnapshot[]>>({});
+  const [redoByPageId, setRedoByPageId] = useState<Record<string, PageContentSnapshot[]>>({});
 
   // Writing tools state
   const [tool, setTool] = useState<ToolType>('pen');
@@ -112,26 +210,35 @@ export const NotebookEditor: React.FC<Props> = ({
     notebook.defaultPaperColor === 'dark' ? '#F2EFE9' : '#1E1D1A',
   );
   const [strokeWidth, setStrokeWidth] = useState<number>(3.5);
+  const [drawAndHoldEnabled, setDrawAndHoldEnabled] = useState<boolean>(true);
   const [highlighterColor, setHighlighterColor] = useState<string>('#FDE047');
   const [highlighterWidth, setHighlighterWidth] = useState<number>(22);
   const [eraserMode, setEraserMode] = useState<'stroke' | 'precision'>('stroke');
   const [eraserSize, setEraserSize] = useState<number>(18);
   const [shapeKind, setShapeKind] = useState<ShapeKind>('rectangle');
+  const [shapeFillEnabled, setShapeFillEnabled] = useState<boolean>(false);
+  const [lassoMode, setLassoMode] = useState<LassoMode>('freehand');
+  const [lassoFilter, setLassoFilter] = useState<LassoFilter>(DEFAULT_LASSO_FILTER);
+  const [tapeColor, setTapeColor] = useState<string>(TAPE_COLORS[0]);
+  const [tapePattern, setTapePattern] = useState<TapePattern>('stripes');
+  const [stickyColor, setStickyColor] = useState<string>(STICKY_NOTE_COLORS[0]);
   const [palmRejection, setPalmRejection] = useState<boolean>(false);
 
-  // Viewport zoom & pan
+  // Viewport zoom
   const [zoom, setZoom] = useState<number>(1);
-  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const initializedZoomRef = useRef(false);
 
-  // Panels, popovers & dialogs
-  const [toolPopoverOpen, setToolPopoverOpen] = useState(false);
+  // Popovers, drawers & modals
+  const [openPopover, setOpenPopover] = useState<
+    null | 'lasso' | 'pen' | 'highlighter' | 'eraser' | 'shape' | 'tape' | 'sticky'
+  >(null);
   const [pagesDrawerOpen, setPagesDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<'all' | 'bookmarks'>('all');
   const [searchDrawerOpen, setSearchDrawerOpen] = useState(false);
   const [bookSearchQuery, setBookSearchQuery] = useState('');
-  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [insertingImage, setInsertingImage] = useState(false);
   const [templateSheet, setTemplateSheet] = useState<{ open: boolean; mode: 'change' | 'add' }>({
     open: false,
     mode: 'change',
@@ -147,13 +254,19 @@ export const NotebookEditor: React.FC<Props> = ({
     error: string;
   }>({ open: false, loading: false, text: '', error: '' });
 
-  // Debounced autosave timer & dirty ref
-  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingSaveRef = useRef<{
-    pageId: string;
-    snapshot: PageSnapshot;
-    recognizedText: string;
-  } | null>(null);
+  // Multi-page debounced cloud save refs
+  const saveTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const pendingSavesRef = useRef<
+    Map<string, { snapshot: PageContentSnapshot; recognizedText: string }>
+  >(new Map());
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+
+  const showTransientNotice = useCallback((msg: string) => {
+    setNoticeText(msg);
+    setTimeout(() => {
+      setNoticeText((prev) => (prev === msg ? '' : prev));
+    }, 2600);
+  }, []);
 
   // Subscribe to pages in real time
   useEffect(() => {
@@ -169,34 +282,41 @@ export const NotebookEditor: React.FC<Props> = ({
     return () => unsub();
   }, [user.uid, notebook.id]);
 
-  const activePage = useMemo(() => {
-    const base = pages.find((p) => p.id === activePageId) || pages[0] || null;
-    if (!base) return null;
-    if (localDraft) {
-      return {
-        ...base,
-        strokes: localDraft.strokes,
-        shapes: localDraft.shapes,
-        textBoxes: localDraft.textBoxes,
-      };
-    }
-    return base;
-  }, [pages, activePageId, localDraft]);
+  // Merge Firestore pages with any in-memory unsaved drafts
+  const mergedPages = useMemo(
+    () =>
+      pages.map((p) => {
+        const draft = draftsByPageId[p.id];
+        if (!draft) return p;
+        return {
+          ...p,
+          strokes: draft.strokes,
+          shapes: draft.shapes,
+          textBoxes: draft.textBoxes,
+          tapes: draft.tapes,
+          stickyNotes: draft.stickyNotes,
+          images: draft.images,
+        };
+      }),
+    [pages, draftsByPageId],
+  );
 
-  // Set comfortable responsive initial zoom on mobile / tablet / desktop
+  const activePage = useMemo(
+    () => mergedPages.find((p) => p.id === activePageId) || mergedPages[0] || null,
+    [mergedPages, activePageId],
+  );
+
+  // Responsive initial zoom fitting page width comfortably
   useEffect(() => {
     if (!activePage || initializedZoomRef.current) return;
     initializedZoomRef.current = true;
-    const availW = window.innerWidth - 32;
-    const availH = window.innerHeight - 160;
+    const availW = window.innerWidth - 36;
     const fitW = availW / activePage.width;
-    const fitH = availH / activePage.height;
-    const computed = Math.max(0.45, Math.min(1.05, Math.round(Math.min(fitW, fitH) * 100) / 100));
+    const computed = Math.max(0.45, Math.min(1.05, Math.round(fitW * 100) / 100));
     setZoom(computed);
-    setPan({ x: 0, y: 0 });
   }, [activePage]);
 
-  // Adjust default ink color automatically if switching to dark paper page
+  // Automatically flip default black/white ink when scrolling onto dark paper
   useEffect(() => {
     if (!activePage) return;
     if (activePage.paperColor === 'dark' && inkColor === '#1E1D1A') {
@@ -206,119 +326,148 @@ export const NotebookEditor: React.FC<Props> = ({
     }
   }, [activePage?.paperColor]);
 
-  // Build search preview across notebook pages
+  // Build notebook-wide search preview including textBoxes, stickyNotes, and OCR text
   const buildSearchPreview = useCallback(
-    (overridePageId?: string, overrideBoxes?: TextBoxData[], overrideOcr?: string) => {
+    (
+      overridePageId?: string,
+      overrideSnapshot?: PageContentSnapshot,
+      overrideOcr?: string,
+    ) => {
       const parts: string[] = [];
-      for (const p of pages) {
-        const boxes = p.id === overridePageId && overrideBoxes ? overrideBoxes : p.textBoxes;
-        const ocr = p.id === overridePageId && overrideOcr !== undefined ? overrideOcr : p.recognizedText;
+      for (const p of mergedPages) {
+        const boxes =
+          p.id === overridePageId && overrideSnapshot ? overrideSnapshot.textBoxes : p.textBoxes;
+        const notes =
+          p.id === overridePageId && overrideSnapshot
+            ? overrideSnapshot.stickyNotes
+            : p.stickyNotes ?? [];
+        const ocr =
+          p.id === overridePageId && overrideOcr !== undefined ? overrideOcr : p.recognizedText;
         for (const b of boxes) {
           if (b.text.trim()) parts.push(b.text.trim());
+        }
+        for (const n of notes) {
+          if (n.text.trim()) parts.push(n.text.trim());
         }
         if (ocr.trim()) parts.push(ocr.trim());
       }
       return parts.join(' ').slice(0, BLUEPRINT_LIMITS.MAX_SEARCH_PREVIEW);
     },
-    [pages],
+    [mergedPages],
   );
 
-  // Flush any pending debounced cloud save immediately
-  const flushPendingSave = useCallback(async () => {
-    if (saveTimerRef.current) {
-      clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-    }
-    const pending = pendingSaveRef.current;
-    if (!pending) return;
-    pendingSaveRef.current = null;
-    setSyncState('saving');
-    try {
-      const preview = buildSearchPreview(
-        pending.pageId,
-        pending.snapshot.textBoxes,
-        pending.recognizedText,
-      );
-      await savePageContent(
-        user.uid,
-        notebook.id,
-        pending.pageId,
-        {
-          strokes: pending.snapshot.strokes,
-          shapes: pending.snapshot.shapes,
-          textBoxes: pending.snapshot.textBoxes,
-          recognizedText: pending.recognizedText,
-        },
-        preview,
-        pages.length || 1,
-      );
-      setSyncState('synced');
-    } catch {
-      setSyncState('error');
-    }
-  }, [user.uid, notebook.id, pages.length, buildSearchPreview]);
+  const flushPageSave = useCallback(
+    async (pageId: string) => {
+      const timer = saveTimersRef.current.get(pageId);
+      if (timer) {
+        clearTimeout(timer);
+        saveTimersRef.current.delete(pageId);
+      }
+      const pending = pendingSavesRef.current.get(pageId);
+      if (!pending) return;
+      pendingSavesRef.current.delete(pageId);
+      setSyncState('saving');
+      try {
+        const preview = buildSearchPreview(pageId, pending.snapshot, pending.recognizedText);
+        await savePageContent(
+          user.uid,
+          notebook.id,
+          pageId,
+          {
+            strokes: pending.snapshot.strokes,
+            shapes: pending.snapshot.shapes,
+            textBoxes: pending.snapshot.textBoxes,
+            tapes: pending.snapshot.tapes,
+            stickyNotes: pending.snapshot.stickyNotes,
+            images: pending.snapshot.images,
+            recognizedText: pending.recognizedText,
+          },
+          preview,
+          pages.length || 1,
+        );
+        if (pendingSavesRef.current.size === 0) {
+          setSyncState('synced');
+        }
+      } catch {
+        setSyncState('error');
+      }
+    },
+    [user.uid, notebook.id, pages.length, buildSearchPreview],
+  );
+
+  const flushAllPendingSaves = useCallback(async () => {
+    const ids = Array.from(pendingSavesRef.current.keys());
+    await Promise.all(ids.map((id) => flushPageSave(id)));
+  }, [flushPageSave]);
 
   useEffect(() => {
     return () => {
-      void flushPendingSave();
+      void flushAllPendingSaves();
     };
-  }, [flushPendingSave]);
+  }, [flushAllPendingSaves]);
 
   const scheduleCloudSave = useCallback(
-    (pageId: string, snapshot: PageSnapshot, recognizedText: string) => {
-      pendingSaveRef.current = { pageId, snapshot, recognizedText };
+    (pageId: string, snapshot: PageContentSnapshot, recognizedText: string) => {
+      pendingSavesRef.current.set(pageId, { snapshot, recognizedText });
       setSyncState('saving');
-      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = setTimeout(() => {
-        void flushPendingSave();
+      const existing = saveTimersRef.current.get(pageId);
+      if (existing) clearTimeout(existing);
+      const nextTimer = setTimeout(() => {
+        void flushPageSave(pageId);
       }, 1200);
+      saveTimersRef.current.set(pageId, nextTimer);
     },
-    [flushPendingSave],
+    [flushPageSave],
   );
 
   const handleCommitChange = useCallback(
-    (next: PageSnapshot) => {
-      if (!activePage) return;
-      const prev: PageSnapshot = {
-        strokes: activePage.strokes,
-        shapes: activePage.shapes,
-        textBoxes: activePage.textBoxes,
-      };
-      setUndoStack((stack) => [...stack.slice(-39), prev]);
-      setRedoStack([]);
-      setLocalDraft(next);
-      scheduleCloudSave(activePage.id, next, activePage.recognizedText);
+    (pageId: string, next: PageContentSnapshot) => {
+      const targetPage = mergedPages.find((p) => p.id === pageId);
+      if (!targetPage) return;
+      const prev = snapshotFromPage(targetPage);
+      setUndoByPageId((map) => ({
+        ...map,
+        [pageId]: [...(map[pageId] ?? []).slice(-39), prev],
+      }));
+      setRedoByPageId((map) => ({ ...map, [pageId]: [] }));
+      setDraftsByPageId((map) => ({ ...map, [pageId]: next }));
+      scheduleCloudSave(pageId, next, targetPage.recognizedText);
     },
-    [activePage, scheduleCloudSave],
+    [mergedPages, scheduleCloudSave],
   );
 
+  const activeUndoStack = activePage ? undoByPageId[activePage.id] ?? [] : [];
+  const activeRedoStack = activePage ? redoByPageId[activePage.id] ?? [] : [];
+
   const handleUndo = useCallback(() => {
-    if (!activePage || undoStack.length === 0) return;
-    const prev = undoStack[undoStack.length - 1];
-    const current: PageSnapshot = {
-      strokes: activePage.strokes,
-      shapes: activePage.shapes,
-      textBoxes: activePage.textBoxes,
-    };
-    setUndoStack((s) => s.slice(0, -1));
-    setRedoStack((r) => [...r.slice(-39), current]);
-    setLocalDraft(prev);
+    if (!activePage) return;
+    const stack = undoByPageId[activePage.id] ?? [];
+    if (stack.length === 0) return;
+    const prev = stack[stack.length - 1];
+    const current = snapshotFromPage(activePage);
+    setUndoByPageId((map) => ({ ...map, [activePage.id]: stack.slice(0, -1) }));
+    setRedoByPageId((map) => ({
+      ...map,
+      [activePage.id]: [...(map[activePage.id] ?? []).slice(-39), current],
+    }));
+    setDraftsByPageId((map) => ({ ...map, [activePage.id]: prev }));
     scheduleCloudSave(activePage.id, prev, activePage.recognizedText);
-  }, [activePage, undoStack, scheduleCloudSave]);
+  }, [activePage, undoByPageId, scheduleCloudSave]);
 
   const handleRedo = useCallback(() => {
-    if (!activePage || redoStack.length === 0) return;
-    const next = redoStack[redoStack.length - 1];
-    const current: PageSnapshot = {
-      strokes: activePage.strokes,
-      shapes: activePage.shapes,
-      textBoxes: activePage.textBoxes,
-    };
-    setRedoStack((r) => r.slice(0, -1));
-    setUndoStack((s) => [...s.slice(-39), current]);
-    setLocalDraft(next);
+    if (!activePage) return;
+    const stack = redoByPageId[activePage.id] ?? [];
+    if (stack.length === 0) return;
+    const next = stack[stack.length - 1];
+    const current = snapshotFromPage(activePage);
+    setRedoByPageId((map) => ({ ...map, [activePage.id]: stack.slice(0, -1) }));
+    setUndoByPageId((map) => ({
+      ...map,
+      [activePage.id]: [...(map[activePage.id] ?? []).slice(-39), current],
+    }));
+    setDraftsByPageId((map) => ({ ...map, [activePage.id]: next }));
     scheduleCloudSave(activePage.id, next, activePage.recognizedText);
-  }, [activePage, redoStack, scheduleCloudSave]);
+  }, [activePage, redoByPageId, scheduleCloudSave]);
 
   // Keyboard shortcuts for Undo / Redo on desktop & iPad keyboards
   useEffect(() => {
@@ -339,22 +488,18 @@ export const NotebookEditor: React.FC<Props> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleUndo, handleRedo]);
 
-  const switchToPage = async (nextPageId: string) => {
-    if (nextPageId === activePageId) return;
-    await flushPendingSave();
-    setLocalDraft(null);
-    setUndoStack([]);
-    setRedoStack([]);
-    setActivePageId(nextPageId);
-  };
+  const jumpToPage = useCallback((pageId: string) => {
+    setActivePageId(pageId);
+    setScrollRequest({ pageId, nonce: Date.now() });
+  }, []);
 
   const handleBack = async () => {
-    await flushPendingSave();
+    await flushAllPendingSaves();
     onBack();
   };
 
   const handleAddPage = async (template: PaperTemplate, paperColor: PaperColor) => {
-    await flushPendingSave();
+    await flushAllPendingSaves();
     const newPage = await addNotebookPage(
       user.uid,
       notebook.id,
@@ -367,15 +512,12 @@ export const NotebookEditor: React.FC<Props> = ({
       },
       pages.length + 1,
     );
-    setLocalDraft(null);
-    setUndoStack([]);
-    setRedoStack([]);
-    setActivePageId(newPage.id);
+    setTimeout(() => jumpToPage(newPage.id), 120);
   };
 
   const handleDuplicatePage = async () => {
     if (!activePage) return;
-    await flushPendingSave();
+    await flushAllPendingSaves();
     const dup = await addNotebookPage(
       user.uid,
       notebook.id,
@@ -388,14 +530,16 @@ export const NotebookEditor: React.FC<Props> = ({
         strokes: activePage.strokes,
         shapes: activePage.shapes,
         textBoxes: activePage.textBoxes,
+        tapes: activePage.tapes ?? [],
+        stickyNotes: activePage.stickyNotes ?? [],
+        images: activePage.images ?? [],
         recognizedText: activePage.recognizedText,
         pdfBgDataUrl: activePage.pdfBgDataUrl,
         pdfPageIndex: activePage.pdfPageIndex,
       },
       pages.length + 1,
     );
-    setLocalDraft(null);
-    setActivePageId(dup.id);
+    setTimeout(() => jumpToPage(dup.id), 120);
   };
 
   const handleChangeTemplate = async (template: PaperTemplate, paperColor: PaperColor) => {
@@ -412,16 +556,61 @@ export const NotebookEditor: React.FC<Props> = ({
     if (pages.length <= 1) return;
     const remaining = pages.filter((p) => p.id !== pageToDelete.id);
     if (activePageId === pageToDelete.id) {
-      setLocalDraft(null);
       setActivePageId(remaining[0]?.id || '');
     }
     await deleteNotebookPage(user.uid, notebook.id, pageToDelete.id, remaining);
   };
 
-  // Handwriting-to-text OCR via server-side Gemini endpoint
-  const runHandwritingOcr = async (targetStrokes: StrokeData[]) => {
+  // Insert compressed image onto current active page
+  const handleInsertImageFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !activePage) return;
+
+    const existingImages = activePage.images ?? [];
+    if (existingImages.length >= BLUEPRINT_LIMITS.MAX_IMAGES) {
+      showTransientNotice(t.imageLimitReached);
+      return;
+    }
+
+    setInsertingImage(true);
+    try {
+      const { dataUrl, width, height } = await compressImageFileForPage(file);
+      const newImage: PageImageData = {
+        id: makeSafeId('img'),
+        x: Math.max(24, Math.round((activePage.width - width) / 2)),
+        y: Math.max(48, Math.round((activePage.height - height) / 3)),
+        width,
+        height,
+        dataUrl,
+      };
+      handleCommitChange(activePage.id, {
+        ...snapshotFromPage(activePage),
+        images: [...existingImages, newImage].slice(0, BLUEPRINT_LIMITS.MAX_IMAGES),
+      });
+      setTool('pan');
+      setOpenPopover(null);
+    } finally {
+      setInsertingImage(false);
+    }
+  };
+
+  // Toggle all study tapes on current page
+  const handleSetAllTapesRevealed = (revealed: boolean) => {
     if (!activePage) return;
-    const imageDataUrl = renderStrokesForOcr(targetStrokes, activePage.width, activePage.height);
+    const currentTapes = activePage.tapes ?? [];
+    if (currentTapes.length === 0) return;
+    handleCommitChange(activePage.id, {
+      ...snapshotFromPage(activePage),
+      tapes: currentTapes.map((tp) => ({ ...tp, revealed })),
+    });
+  };
+
+  // Handwriting-to-text OCR via server-side Gemini endpoint
+  const runHandwritingOcr = async (pageId: string, targetStrokes: StrokeData[]) => {
+    const targetPage = mergedPages.find((p) => p.id === pageId) || activePage;
+    if (!targetPage) return;
+    const imageDataUrl = renderStrokesForOcr(targetStrokes, targetPage.width, targetPage.height);
     if (!imageDataUrl) {
       setOcrState({ open: true, loading: false, text: '', error: '' });
       return;
@@ -442,17 +631,14 @@ export const NotebookEditor: React.FC<Props> = ({
       const recognized = (data.text || '').trim();
       setOcrState({ open: true, loading: false, text: recognized, error: '' });
 
-      // Automatically save recognized handwriting to page's searchable index
       if (recognized) {
-        const mergedOcr = activePage.recognizedText.includes(recognized)
-          ? activePage.recognizedText
-          : [activePage.recognizedText, recognized].filter(Boolean).join('\n').slice(0, BLUEPRINT_LIMITS.MAX_RECOGNIZED_TEXT);
-        const snap: PageSnapshot = {
-          strokes: activePage.strokes,
-          shapes: activePage.shapes,
-          textBoxes: activePage.textBoxes,
-        };
-        scheduleCloudSave(activePage.id, snap, mergedOcr);
+        const mergedOcr = targetPage.recognizedText.includes(recognized)
+          ? targetPage.recognizedText
+          : [targetPage.recognizedText, recognized]
+              .filter(Boolean)
+              .join('\n')
+              .slice(0, BLUEPRINT_LIMITS.MAX_RECOGNIZED_TEXT);
+        scheduleCloudSave(targetPage.id, snapshotFromPage(targetPage), mergedOcr);
       }
     } catch (err: unknown) {
       setOcrState({
@@ -476,9 +662,8 @@ export const NotebookEditor: React.FC<Props> = ({
       color: activePage.paperColor === 'dark' ? '#F2EFE9' : '#1E1D1A',
       bold: false,
     };
-    handleCommitChange({
-      strokes: activePage.strokes,
-      shapes: activePage.shapes,
+    handleCommitChange(activePage.id, {
+      ...snapshotFromPage(activePage),
       textBoxes: [...activePage.textBoxes, box].slice(0, BLUEPRINT_LIMITS.MAX_TEXTBOXES),
     });
     setTool('text');
@@ -486,10 +671,10 @@ export const NotebookEditor: React.FC<Props> = ({
 
   const handleExportPng = async () => {
     if (!activePage) return;
-    setExportMenuOpen(false);
+    setMoreMenuOpen(false);
     setExporting(true);
     try {
-      await flushPendingSave();
+      await flushAllPendingSaves();
       await exportPageAsPng(notebook.title, notebook.id, activePage);
     } finally {
       setExporting(false);
@@ -497,31 +682,28 @@ export const NotebookEditor: React.FC<Props> = ({
   };
 
   const handleExportPdf = async () => {
-    if (pages.length === 0) return;
-    setExportMenuOpen(false);
+    if (mergedPages.length === 0) return;
+    setMoreMenuOpen(false);
     setExporting(true);
     try {
-      await flushPendingSave();
-      const mergedPages = pages.map((p) => (activePage && p.id === activePage.id ? activePage : p));
+      await flushAllPendingSaves();
       await exportNotebookAsPdf(notebook.title, notebook.id, mergedPages);
     } finally {
       setExporting(false);
     }
   };
 
-  const currentIdx = pages.findIndex((p) => p.id === activePage?.id);
-  const canPrev = currentIdx > 0;
-  const canNext = currentIdx >= 0 && currentIdx < pages.length - 1;
+  const currentIdx = mergedPages.findIndex((p) => p.id === activePage?.id);
 
   const bookSearchMatches = useMemo(() => {
     const q = bookSearchQuery.trim().toLowerCase();
     if (!q) return [];
-    return pages
+    return mergedPages
       .map((p) => {
-        const merged = p.id === activePage?.id ? activePage : p;
         const textPool = [
-          ...merged.textBoxes.map((b) => b.text),
-          merged.recognizedText || '',
+          ...p.textBoxes.map((b) => b.text),
+          ...(p.stickyNotes ?? []).map((n) => n.text),
+          p.recognizedText || '',
         ]
           .join(' ')
           .trim();
@@ -529,97 +711,70 @@ export const NotebookEditor: React.FC<Props> = ({
         if (idx === -1) return null;
         const start = Math.max(0, idx - 28);
         const snippet = textPool.slice(start, idx + q.length + 48);
-        return { page: merged, snippet };
+        return { page: p, snippet };
       })
       .filter((m): m is { page: NotebookPage; snippet: string } => m !== null);
-  }, [pages, activePage, bookSearchQuery]);
+  }, [mergedPages, bookSearchQuery]);
 
   const drawerPages = useMemo(
-    () => (drawerTab === 'bookmarks' ? pages.filter((p) => p.bookmarked) : pages),
-    [pages, drawerTab],
+    () => (drawerTab === 'bookmarks' ? mergedPages.filter((p) => p.bookmarked) : mergedPages),
+    [mergedPages, drawerTab],
   );
 
-  const selectTool = (nextTool: ToolType) => {
-    if (tool === nextTool && (nextTool === 'pen' || nextTool === 'highlighter' || nextTool === 'eraser' || nextTool === 'shape')) {
-      setToolPopoverOpen((o) => !o);
+  const handleSelectTool = (
+    nextTool: ToolType,
+    popoverKey?: 'lasso' | 'pen' | 'highlighter' | 'eraser' | 'shape' | 'tape' | 'sticky',
+  ) => {
+    if (tool === nextTool && popoverKey) {
+      setOpenPopover((prev) => (prev === popoverKey ? null : popoverKey));
     } else {
       setTool(nextTool);
-      setToolPopoverOpen(false);
+      setOpenPopover(null);
     }
   };
 
   return (
     <div className="h-screen w-screen overflow-hidden flex flex-col bg-[#E7E3DA] dark:bg-[#0E0E0D] text-[#1E1D1A] dark:text-[#F2EFE9]">
-      {/* Row 1: Compact Notebook Header Bar */}
-      <header className="h-13 shrink-0 px-2 sm:px-4 border-b border-[#DED9CD] dark:border-[#262522] bg-[#FDFCF9] dark:bg-[#1A1917] flex items-center justify-between gap-2 z-30">
-        {/* Left: Back + Title + Sync Status */}
-        <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+      {/* Row 1: Compact GoodNotes Document Header */}
+      <header className="h-11 shrink-0 px-2 sm:px-3.5 border-b border-[#DED9CD] dark:border-[#262522] bg-[#FDFCF9] dark:bg-[#191816] flex items-center justify-between gap-2 z-30">
+        {/* Left: Back + Title + Page Number */}
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
           <button
             type="button"
             onClick={() => void handleBack()}
-            className="min-h-[40px] px-2 sm:px-2.5 rounded-xl text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#EFEBE2] dark:hover:bg-[#272522] inline-flex items-center gap-1 text-xs font-medium shrink-0"
+            className="min-h-[38px] min-w-[38px] rounded-xl text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#EFEBE2] dark:hover:bg-[#272522] flex items-center justify-center shrink-0"
+            title={t.backToLibrary}
             aria-label={t.backToLibrary}
           >
             <ArrowLeft className="w-4 h-4" />
-            <span className="hidden sm:inline">{t.backToLibrary}</span>
           </button>
 
-          <div className="min-w-0">
-            <h1 className="font-display text-sm sm:text-base font-semibold truncate max-w-[140px] sm:max-w-[260px]">
+          <div className="flex items-baseline gap-2 min-w-0">
+            <h1 className="font-display text-sm font-semibold truncate max-w-[150px] sm:max-w-[280px]">
               {notebook.title}
             </h1>
-            <p className="text-[10px] text-[#787368] dark:text-[#969186] leading-none">
-              {syncState === 'saving'
-                ? t.syncSaving
-                : syncState === 'error'
-                  ? t.syncError
-                  : t.syncSynced}
-            </p>
+            {activePage && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPagesDrawerOpen((v) => !v);
+                  setSearchDrawerOpen(false);
+                }}
+                className="font-mono-num text-[11px] font-medium text-[#757066] dark:text-[#969186] hover:text-[#1F4E46] dark:hover:text-[#52A696] whitespace-nowrap shrink-0"
+              >
+                {currentIdx + 1} / {mergedPages.length}
+              </button>
+            )}
+            {syncState !== 'synced' && (
+              <span className="hidden md:inline text-[10px] text-[#787368] dark:text-[#969186]">
+                {syncState === 'saving' ? t.syncSaving : t.syncError}
+              </span>
+            )}
           </div>
         </div>
 
-        {/* Center: Page Switcher */}
-        {activePage && (
-          <div className="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              disabled={!canPrev}
-              onClick={() => canPrev && void switchToPage(pages[currentIdx - 1].id)}
-              className="min-h-[36px] min-w-[36px] rounded-lg flex items-center justify-center text-[#5A564D] dark:text-[#B5B0A4] hover:bg-[#EFEBE2] dark:hover:bg-[#272522] disabled:opacity-30"
-              aria-label="Previous page"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setPagesDrawerOpen((v) => !v)}
-              className="min-h-[36px] px-2.5 rounded-lg hover:bg-[#EFEBE2] dark:hover:bg-[#272522] font-mono-num text-xs font-medium whitespace-nowrap"
-            >
-              {t.pageLabel} {currentIdx + 1} / {pages.length}
-            </button>
-            <button
-              type="button"
-              disabled={!canNext}
-              onClick={() => canNext && void switchToPage(pages[currentIdx + 1].id)}
-              className="min-h-[36px] min-w-[36px] rounded-lg flex items-center justify-center text-[#5A564D] dark:text-[#B5B0A4] hover:bg-[#EFEBE2] dark:hover:bg-[#272522] disabled:opacity-30"
-              aria-label="Next page"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setTemplateSheet({ open: true, mode: 'add' })}
-              title={t.addPage}
-              aria-label={t.addPage}
-              className="min-h-[36px] min-w-[36px] rounded-lg flex items-center justify-center text-[#1F4E46] dark:text-[#52A696] hover:bg-[#1F4E46]/10 dark:hover:bg-[#52A696]/15"
-            >
-              <Plus className="w-4 h-4" />
-            </button>
-          </div>
-        )}
-
-        {/* Right: Bookmark, Search, Template, Pages Drawer, Export, Theme */}
-        <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+        {/* Right: Minimal Icon-Only Document Actions */}
+        <div className="flex items-center gap-0.5 shrink-0">
           {activePage && (
             <>
               <button
@@ -627,7 +782,7 @@ export const NotebookEditor: React.FC<Props> = ({
                 onClick={() => void handleToggleBookmark()}
                 title={activePage.bookmarked ? t.bookmarked : t.bookmarkPage}
                 aria-label={t.bookmarkPage}
-                className={`min-h-[38px] min-w-[38px] rounded-xl flex items-center justify-center transition-colors ${
+                className={`min-h-[36px] min-w-[36px] rounded-xl flex items-center justify-center transition-colors ${
                   activePage.bookmarked
                     ? 'text-[#1F4E46] dark:text-[#52A696] bg-[#1F4E46]/10 dark:bg-[#52A696]/15'
                     : 'text-[#5A564D] dark:text-[#B5B0A4] hover:bg-[#EFEBE2] dark:hover:bg-[#272522]'
@@ -644,7 +799,7 @@ export const NotebookEditor: React.FC<Props> = ({
                 }}
                 title={t.searchInBook}
                 aria-label={t.searchInBook}
-                className={`min-h-[38px] min-w-[38px] rounded-xl flex items-center justify-center transition-colors ${
+                className={`min-h-[36px] min-w-[36px] rounded-xl flex items-center justify-center transition-colors ${
                   searchDrawerOpen
                     ? 'text-[#1F4E46] dark:text-[#52A696] bg-[#1F4E46]/10 dark:bg-[#52A696]/15'
                     : 'text-[#5A564D] dark:text-[#B5B0A4] hover:bg-[#EFEBE2] dark:hover:bg-[#272522]'
@@ -655,54 +810,34 @@ export const NotebookEditor: React.FC<Props> = ({
 
               <button
                 type="button"
-                onClick={() => setTemplateSheet({ open: true, mode: 'change' })}
-                title={t.changeTemplate}
-                aria-label={t.changeTemplate}
-                className="hidden sm:flex min-h-[38px] min-w-[38px] rounded-xl items-center justify-center text-[#5A564D] dark:text-[#B5B0A4] hover:bg-[#EFEBE2] dark:hover:bg-[#272522]"
+                onClick={() => setTemplateSheet({ open: true, mode: 'add' })}
+                title={t.addPage}
+                aria-label={t.addPage}
+                className="min-h-[36px] min-w-[36px] rounded-xl flex items-center justify-center text-[#5A564D] dark:text-[#B5B0A4] hover:bg-[#EFEBE2] dark:hover:bg-[#272522]"
               >
-                <FileSpreadsheet className="w-4 h-4" />
+                <Plus className="w-4 h-4" />
               </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setPagesDrawerOpen((v) => !v);
-                  setSearchDrawerOpen(false);
-                }}
-                title={t.pagesDrawerTitle}
-                aria-label={t.pagesDrawerTitle}
-                className={`min-h-[38px] min-w-[38px] rounded-xl flex items-center justify-center transition-colors ${
-                  pagesDrawerOpen
-                    ? 'text-[#1F4E46] dark:text-[#52A696] bg-[#1F4E46]/10 dark:bg-[#52A696]/15'
-                    : 'text-[#5A564D] dark:text-[#B5B0A4] hover:bg-[#EFEBE2] dark:hover:bg-[#272522]'
-                }`}
-              >
-                <LayoutGrid className="w-4 h-4" />
-              </button>
-
-              {/* Export Dropdown */}
+              {/* Export & More Menu */}
               <div className="relative">
                 <button
                   type="button"
-                  onClick={() => setExportMenuOpen((v) => !v)}
+                  onClick={() => setMoreMenuOpen((v) => !v)}
                   disabled={exporting}
                   title={t.exportTitle}
                   aria-label={t.exportTitle}
-                  className="min-h-[38px] min-w-[38px] rounded-xl flex items-center justify-center text-[#5A564D] dark:text-[#B5B0A4] hover:bg-[#EFEBE2] dark:hover:bg-[#272522]"
+                  className="min-h-[36px] min-w-[36px] rounded-xl flex items-center justify-center text-[#5A564D] dark:text-[#B5B0A4] hover:bg-[#EFEBE2] dark:hover:bg-[#272522]"
                 >
                   {exporting ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
                   ) : (
-                    <Download className="w-4 h-4" />
+                    <MoreHorizontal className="w-4 h-4" />
                   )}
                 </button>
-                {exportMenuOpen && (
+                {moreMenuOpen && (
                   <>
-                    <div
-                      className="fixed inset-0 z-30"
-                      onClick={() => setExportMenuOpen(false)}
-                    />
-                    <div className="absolute right-0 top-11 z-40 w-56 rounded-xl border border-[#E4E0D6] dark:border-[#2E2C28] bg-[#FDFCF9] dark:bg-[#1E1D1B] shadow-lg py-1.5 text-sm">
+                    <div className="fixed inset-0 z-30" onClick={() => setMoreMenuOpen(false)} />
+                    <div className="absolute right-0 top-10 z-40 w-56 rounded-2xl border border-[#E4E0D6] dark:border-[#2E2C28] bg-[#FDFCF9] dark:bg-[#1E1D1B] shadow-xl py-1.5 text-sm">
                       <button
                         type="button"
                         onClick={() => void handleExportPng()}
@@ -723,10 +858,10 @@ export const NotebookEditor: React.FC<Props> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          setExportMenuOpen(false);
+                          setMoreMenuOpen(false);
                           setTemplateSheet({ open: true, mode: 'change' });
                         }}
-                        className="sm:hidden w-full px-3.5 py-2.5 text-left flex items-center gap-2.5 hover:bg-[#F2EFE7] dark:hover:bg-[#2A2825]"
+                        className="w-full px-3.5 py-2.5 text-left flex items-center gap-2.5 hover:bg-[#F2EFE7] dark:hover:bg-[#2A2825]"
                       >
                         <FileSpreadsheet className="w-4 h-4 text-[#666258]" />
                         <span>{t.changeTemplate}</span>
@@ -734,7 +869,7 @@ export const NotebookEditor: React.FC<Props> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          setExportMenuOpen(false);
+                          setMoreMenuOpen(false);
                           void handleDuplicatePage();
                         }}
                         className="w-full px-3.5 py-2.5 text-left flex items-center gap-2.5 hover:bg-[#F2EFE7] dark:hover:bg-[#2A2825]"
@@ -742,185 +877,358 @@ export const NotebookEditor: React.FC<Props> = ({
                         <CopyPlus className="w-4 h-4 text-[#666258]" />
                         <span>{t.duplicatePage}</span>
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          onToggleTheme();
+                        }}
+                        className="w-full px-3.5 py-2.5 text-left flex items-center gap-2.5 hover:bg-[#F2EFE7] dark:hover:bg-[#2A2825]"
+                      >
+                        {theme === 'dark' ? (
+                          <Sun className="w-4 h-4 text-[#666258]" />
+                        ) : (
+                          <Moon className="w-4 h-4 text-[#666258]" />
+                        )}
+                        <span>{theme === 'dark' ? t.themeLight : t.themeDark}</span>
+                      </button>
                     </div>
                   </>
                 )}
               </div>
             </>
           )}
-
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            aria-label={theme === 'dark' ? t.themeLight : t.themeDark}
-            className="hidden sm:flex min-h-[38px] min-w-[38px] rounded-xl items-center justify-center text-[#5A564D] dark:text-[#B5B0A4] hover:bg-[#EFEBE2] dark:hover:bg-[#272522]"
-          >
-            {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-          </button>
         </div>
       </header>
 
-      {/* Row 2: GoodNotes-Inspired Writing & Stylus Toolbar */}
-      <div className="relative shrink-0 border-b border-[#DED9CD] dark:border-[#262522] bg-[#F9F7F2] dark:bg-[#161514] z-20">
-        <div className="px-2 sm:px-4 h-13 flex items-center justify-between gap-2 overflow-x-auto">
-          {/* Undo / Redo */}
-          <div className="flex items-center gap-0.5 shrink-0 pr-2 border-r border-[#E4E0D6] dark:border-[#2A2925]">
+      {/* Row 2: Single-Row GoodNotes Compact Icon-Only Writing Toolbar */}
+      <div className="relative shrink-0 border-b border-[#DED9CD] dark:border-[#262522] bg-[#F8F6F0] dark:bg-[#151513] z-20">
+        <div className="h-12 px-2 sm:px-3.5 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
+          {/* Left: Pages Grid + AI OCR Icon */}
+          <div className="flex items-center gap-0.5 shrink-0">
             <button
               type="button"
-              onClick={handleUndo}
-              disabled={undoStack.length === 0}
-              title={t.undo}
-              aria-label={t.undo}
-              className="min-h-[38px] min-w-[38px] rounded-xl flex items-center justify-center text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522] disabled:opacity-30"
+              onClick={() => {
+                setPagesDrawerOpen((v) => !v);
+                setSearchDrawerOpen(false);
+              }}
+              title={t.pagesDrawerTitle}
+              aria-label={t.pagesDrawerTitle}
+              className={`min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center transition-colors ${
+                pagesDrawerOpen
+                  ? 'bg-[#1F4E46]/12 dark:bg-[#52A696]/20 text-[#1F4E46] dark:text-[#78C7B8]'
+                  : 'text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522]'
+              }`}
             >
-              <Undo2 className="w-4 h-4" />
+              <LayoutGrid className="w-4 h-4" />
             </button>
+
             <button
               type="button"
-              onClick={handleRedo}
-              disabled={redoStack.length === 0}
-              title={t.redo}
-              aria-label={t.redo}
-              className="min-h-[38px] min-w-[38px] rounded-xl flex items-center justify-center text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522] disabled:opacity-30"
+              onClick={() => activePage && void runHandwritingOcr(activePage.id, activePage.strokes)}
+              disabled={!activePage || activePage.strokes.length === 0}
+              title={t.ocrPageBtn}
+              aria-label={t.ocrPageBtn}
+              className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-[#1F4E46] dark:text-[#78C7B8] hover:bg-[#1F4E46]/10 dark:hover:bg-[#52A696]/18 disabled:opacity-35 transition-colors"
             >
-              <Redo2 className="w-4 h-4" />
+              <Sparkles className="w-4 h-4" />
             </button>
           </div>
 
-          {/* Core Writing Tools */}
+          {/* Center: Compact GoodNotes Icon-Only Tool Strip */}
           <div className="flex items-center gap-1 shrink-0">
-            {(
-              [
-                { id: 'pen', label: t.toolPen, Icon: PenTool },
-                { id: 'highlighter', label: t.toolHighlighter, Icon: Highlighter },
-                { id: 'eraser', label: t.toolEraser, Icon: Eraser },
-                { id: 'shape', label: t.toolShape, Icon: Shapes },
-                { id: 'lasso', label: t.toolLasso, Icon: Lasso },
-                { id: 'text', label: t.toolText, Icon: Type },
-                { id: 'pan', label: t.toolPan, Icon: Hand },
-              ] as const
-            ).map(({ id, label, Icon }) => {
-              const active = tool === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => selectTool(id)}
-                  title={label}
-                  aria-label={label}
-                  className={`min-h-[38px] px-2.5 rounded-xl inline-flex items-center gap-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                    active
-                      ? 'bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917]'
-                      : 'text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522]'
-                  }`}
-                >
-                  <Icon className="w-4 h-4 shrink-0" />
-                  <span className="hidden lg:inline">{label}</span>
-                </button>
-              );
-            })}
+            {/* Lasso */}
+            <button
+              type="button"
+              onClick={() => handleSelectTool('lasso', 'lasso')}
+              title={t.toolLasso}
+              aria-label={t.toolLasso}
+              className={`min-h-[40px] px-2 rounded-xl inline-flex items-center justify-center gap-0.5 transition-colors ${
+                tool === 'lasso'
+                  ? 'bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917] shadow-xs'
+                  : 'text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522]'
+              }`}
+            >
+              {lassoMode === 'rectangular' ? (
+                <BoxSelect className="w-4 h-4" />
+              ) : (
+                <Lasso className="w-4 h-4" />
+              )}
+              <ChevronDown className="w-3 h-3 opacity-75" />
+            </button>
+
+            {/* Pen */}
+            <button
+              type="button"
+              onClick={() => handleSelectTool('pen', 'pen')}
+              title={t.toolPen}
+              aria-label={t.toolPen}
+              className={`relative min-h-[40px] px-2 rounded-xl inline-flex items-center justify-center gap-0.5 transition-colors ${
+                tool === 'pen'
+                  ? 'bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917] shadow-xs'
+                  : 'text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522]'
+              }`}
+            >
+              <PenTool className="w-4 h-4" />
+              <span
+                className="w-2 h-2 rounded-full border border-black/25 shrink-0"
+                style={{ backgroundColor: inkColor }}
+              />
+              <ChevronDown className="w-3 h-3 opacity-75" />
+            </button>
+
+            {/* Highlighter */}
+            <button
+              type="button"
+              onClick={() => handleSelectTool('highlighter', 'highlighter')}
+              title={t.toolHighlighter}
+              aria-label={t.toolHighlighter}
+              className={`min-h-[40px] px-2 rounded-xl inline-flex items-center justify-center gap-0.5 transition-colors ${
+                tool === 'highlighter'
+                  ? 'bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917] shadow-xs'
+                  : 'text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522]'
+              }`}
+            >
+              <Highlighter className="w-4 h-4" />
+              <span
+                className="w-2 h-2 rounded-full border border-black/20 shrink-0"
+                style={{ backgroundColor: highlighterColor }}
+              />
+              <ChevronDown className="w-3 h-3 opacity-75" />
+            </button>
+
+            {/* Eraser */}
+            <button
+              type="button"
+              onClick={() => handleSelectTool('eraser', 'eraser')}
+              title={t.toolEraser}
+              aria-label={t.toolEraser}
+              className={`min-h-[40px] px-2 rounded-xl inline-flex items-center justify-center gap-0.5 transition-colors ${
+                tool === 'eraser'
+                  ? 'bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917] shadow-xs'
+                  : 'text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522]'
+              }`}
+            >
+              <Eraser className="w-4 h-4" />
+              <ChevronDown className="w-3 h-3 opacity-75" />
+            </button>
+
+            {/* Shape — STRICTLY SYMBOL ONLY (no text!) */}
+            <button
+              type="button"
+              onClick={() => handleSelectTool('shape', 'shape')}
+              title={t.shapes[shapeKind]}
+              aria-label={t.shapes[shapeKind]}
+              className={`min-h-[40px] px-2 rounded-xl inline-flex items-center justify-center gap-0.5 transition-colors ${
+                tool === 'shape'
+                  ? 'bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917] shadow-xs'
+                  : 'text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522]'
+              }`}
+            >
+              <ShapeSymbol kind={shapeKind} className="w-4 h-4" />
+              <ChevronDown className="w-3 h-3 opacity-75" />
+            </button>
+
+            {/* Study Tape */}
+            <button
+              type="button"
+              onClick={() => handleSelectTool('tape', 'tape')}
+              title={t.toolTape}
+              aria-label={t.toolTape}
+              className={`min-h-[40px] px-2 rounded-xl inline-flex items-center justify-center gap-0.5 transition-colors ${
+                tool === 'tape'
+                  ? 'bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917] shadow-xs'
+                  : 'text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522]'
+              }`}
+            >
+              <StudyTapeIcon className="w-4 h-4" />
+              <span
+                className="w-2 h-2 rounded-full border border-black/20 shrink-0"
+                style={{ backgroundColor: tapeColor }}
+              />
+              <ChevronDown className="w-3 h-3 opacity-75" />
+            </button>
+
+            {/* Text Box */}
+            <button
+              type="button"
+              onClick={() => handleSelectTool('text')}
+              title={t.toolText}
+              aria-label={t.toolText}
+              className={`min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center transition-colors ${
+                tool === 'text'
+                  ? 'bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917] shadow-xs'
+                  : 'text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522]'
+              }`}
+            >
+              <Type className="w-4 h-4" />
+            </button>
+
+            {/* Sticky Note */}
+            <button
+              type="button"
+              onClick={() => handleSelectTool('sticky', 'sticky')}
+              title={t.toolSticky}
+              aria-label={t.toolSticky}
+              className={`min-h-[40px] px-2 rounded-xl inline-flex items-center justify-center gap-0.5 transition-colors ${
+                tool === 'sticky'
+                  ? 'bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917] shadow-xs'
+                  : 'text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522]'
+              }`}
+            >
+              <StickyNote className="w-4 h-4" />
+              <span
+                className="w-2 h-2 rounded-full border border-black/20 shrink-0"
+                style={{ backgroundColor: stickyColor }}
+              />
+              <ChevronDown className="w-3 h-3 opacity-75" />
+            </button>
+
+            {/* Insert Image (native label-backed file input for 100% iOS/Android/Desktop reliability) */}
+            <label
+              htmlFor="kertas-insert-image-input"
+              title={t.toolImage}
+              aria-label={t.toolImage}
+              className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522] cursor-pointer transition-colors"
+            >
+              {insertingImage ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <ImagePlus className="w-4 h-4" />
+              )}
+            </label>
+            <input
+              ref={imageInputRef}
+              id="kertas-insert-image-input"
+              type="file"
+              accept="image/*"
+              onChange={(e) => void handleInsertImageFile(e)}
+              className="sr-only"
+            />
           </div>
 
-          {/* Quick Color Swatches + Thickness Trigger */}
-          {(tool === 'pen' || tool === 'highlighter' || tool === 'shape') && (
-            <div className="flex items-center gap-1.5 shrink-0 pl-2 border-l border-[#E4E0D6] dark:border-[#2A2925]">
-              {(tool === 'highlighter' ? HIGHLIGHTER_COLORS : PEN_COLORS.slice(0, 4)).map((sw) => {
-                const current = tool === 'highlighter' ? highlighterColor : inkColor;
-                const active = current.toLowerCase() === sw.toLowerCase();
-                return (
-                  <button
-                    key={sw}
-                    type="button"
-                    onClick={() =>
-                      tool === 'highlighter' ? setHighlighterColor(sw) : setInkColor(sw)
-                    }
-                    className={`w-6 h-6 rounded-full border border-black/15 transition-transform shrink-0 ${
-                      active ? 'scale-115 ring-2 ring-[#1F4E46] dark:ring-[#52A696] ring-offset-1 ring-offset-[#F9F7F2] dark:ring-offset-[#161514]' : 'hover:scale-105'
-                    }`}
-                    style={{ backgroundColor: sw }}
-                    aria-label={sw}
-                  />
-                );
-              })}
+          {/* Right: Pan + Stylus-Only Palm Rejection */}
+          <div className="flex items-center gap-0.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => handleSelectTool('pan')}
+              title={t.toolPan}
+              aria-label={t.toolPan}
+              className={`min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center transition-colors ${
+                tool === 'pan'
+                  ? 'bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917] shadow-xs'
+                  : 'text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522]'
+              }`}
+            >
+              <Hand className="w-4 h-4" />
+            </button>
 
-              <button
-                type="button"
-                onClick={() => setToolPopoverOpen((v) => !v)}
-                className="min-h-[34px] px-2 rounded-lg border border-[#DDD8CC] dark:border-[#34322E] text-[11px] font-mono-num font-medium text-[#5A564D] dark:text-[#B5B0A4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522] shrink-0"
-                title="Options"
-              >
-                {tool === 'highlighter' ? `${highlighterWidth}px` : `${strokeWidth}px`}
-              </button>
-            </div>
-          )}
-
-          {/* Right Controls: Palm Rejection + OCR + Zoom */}
-          <div className="flex items-center gap-1.5 shrink-0 pl-2 border-l border-[#E4E0D6] dark:border-[#2A2925]">
             <button
               type="button"
               onClick={() => setPalmRejection((v) => !v)}
-              title={t.stylusOnlyHint}
-              className={`min-h-[36px] px-2.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+              title={palmRejection ? t.palmRejectionOn : t.palmRejectionOff}
+              aria-label={t.stylusOnlyHint}
+              className={`min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center transition-colors ${
                 palmRejection
-                  ? 'border-[#1F4E46] dark:border-[#52A696] bg-[#1F4E46]/12 dark:bg-[#52A696]/18 text-[#1F4E46] dark:text-[#78C7B8]'
-                  : 'border-[#DDD8CC] dark:border-[#34322E] text-[#5A564D] dark:text-[#B5B0A4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522]'
+                  ? 'bg-[#1F4E46]/15 dark:bg-[#52A696]/20 text-[#1F4E46] dark:text-[#78C7B8]'
+                  : 'text-[#4D4941] dark:text-[#C4BFB4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522]'
               }`}
             >
-              <HandMetal className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden md:inline">
-                {palmRejection ? t.palmRejectionOn : t.palmRejectionOff}
-              </span>
+              <HandMetal className="w-4 h-4" />
             </button>
-
-            <button
-              type="button"
-              onClick={() => activePage && void runHandwritingOcr(activePage.strokes)}
-              disabled={!activePage || activePage.strokes.length === 0}
-              className="min-h-[36px] px-2.5 rounded-xl bg-[#1F4E46]/10 dark:bg-[#52A696]/15 text-[#1F4E46] dark:text-[#78C7B8] hover:bg-[#1F4E46]/18 dark:hover:bg-[#52A696]/25 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-40"
-            >
-              <Sparkles className="w-3.5 h-3.5 shrink-0" />
-              <span>{t.ocrPageBtn}</span>
-            </button>
-
-            <div className="hidden sm:flex items-center gap-0.5 pl-1">
-              <button
-                type="button"
-                onClick={() => setZoom((z) => Math.max(0.45, Math.round((z - 0.15) * 100) / 100))}
-                className="min-h-[34px] min-w-[34px] rounded-lg flex items-center justify-center text-[#5A564D] dark:text-[#B5B0A4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522]"
-                aria-label="Zoom out"
-              >
-                <ZoomOut className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setZoom(1);
-                  setPan({ x: 0, y: 0 });
-                }}
-                title={t.zoomReset}
-                className="min-h-[34px] px-1.5 rounded-lg font-mono-num text-[11px] font-medium text-[#5A564D] dark:text-[#B5B0A4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522]"
-              >
-                {Math.round(zoom * 100)}%
-              </button>
-              <button
-                type="button"
-                onClick={() => setZoom((z) => Math.min(3, Math.round((z + 0.15) * 100) / 100))}
-                className="min-h-[34px] min-w-[34px] rounded-lg flex items-center justify-center text-[#5A564D] dark:text-[#B5B0A4] hover:bg-[#ECE8DE] dark:hover:bg-[#262522]"
-                aria-label="Zoom in"
-              >
-                <ZoomIn className="w-4 h-4" />
-              </button>
-            </div>
           </div>
         </div>
 
-        {/* Contextual Tool Settings Popover (Pen Style / Shape / Eraser / Full Palette) */}
-        {toolPopoverOpen && (
+        {/* Contextual Tool Popovers */}
+        {openPopover && (
           <>
-            <div className="fixed inset-0 z-20" onClick={() => setToolPopoverOpen(false)} />
-            <div className="absolute left-1/2 -translate-x-1/2 top-14 z-30 w-[min(92vw,360px)] rounded-2xl border border-[#E4E0D6] dark:border-[#2E2C28] bg-[#FDFCF9] dark:bg-[#1E1D1B] shadow-xl p-4 space-y-4">
-              {tool === 'pen' && (
-                <>
+            <div className="fixed inset-0 z-20" onClick={() => setOpenPopover(null)} />
+            <div className="absolute left-1/2 -translate-x-1/2 top-13 z-30 w-[min(92vw,340px)] rounded-2xl border border-[#DED9CD] dark:border-[#2E2C28] bg-[#FDFCF9] dark:bg-[#1E1D1B] shadow-2xl p-4 space-y-3.5">
+              {/* 1. GoodNotes-Style Lasso Selection Popover */}
+              {openPopover === 'lasso' && (
+                <div className="space-y-3">
+                  <h3 className="text-sm font-semibold text-[#1E1D1A] dark:text-[#F2EFE9]">
+                    {t.lassoSelectionTitle}
+                  </h3>
+                  <div className="space-y-1.5">
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-[#7A756A] dark:text-[#969186]">
+                      {t.lassoTypeLabel}
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setLassoMode('freehand')}
+                        className={`py-2.5 px-3 rounded-xl flex flex-col items-center gap-1.5 text-xs font-medium transition-colors border ${
+                          lassoMode === 'freehand'
+                            ? 'border-[#1F4E46] dark:border-[#52A696] bg-[#1F4E46]/10 dark:bg-[#52A696]/18 text-[#1F4E46] dark:text-[#78C7B8]'
+                            : 'border-[#E6E2D8] dark:border-[#2D2B27] bg-[#F5F2EB] dark:bg-[#252420] text-[#5A564D] dark:text-[#B5B0A4]'
+                        }`}
+                      >
+                        <Lasso className="w-5 h-5" />
+                        <span>{t.lassoFreehand}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLassoMode('rectangular')}
+                        className={`py-2.5 px-3 rounded-xl flex flex-col items-center gap-1.5 text-xs font-medium transition-colors border ${
+                          lassoMode === 'rectangular'
+                            ? 'border-[#1F4E46] dark:border-[#52A696] bg-[#1F4E46]/10 dark:bg-[#52A696]/18 text-[#1F4E46] dark:text-[#78C7B8]'
+                            : 'border-[#E6E2D8] dark:border-[#2D2B27] bg-[#F5F2EB] dark:bg-[#252420] text-[#5A564D] dark:text-[#B5B0A4]'
+                        }`}
+                      >
+                        <BoxSelect className="w-5 h-5" />
+                        <span>{t.lassoRectangular}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="pt-1 border-t border-[#EAE6DC] dark:border-[#2C2A26] space-y-0.5">
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-[#7A756A] dark:text-[#969186] mb-1">
+                      {t.lassoIncludedLabel}
+                    </p>
+                    <ToggleSwitch
+                      checked={lassoFilter.handwriting}
+                      onChange={() =>
+                        setLassoFilter((f) => ({ ...f, handwriting: !f.handwriting }))
+                      }
+                      label={t.lassoFilterHandwriting}
+                    />
+                    <ToggleSwitch
+                      checked={lassoFilter.images}
+                      onChange={() => setLassoFilter((f) => ({ ...f, images: !f.images }))}
+                      label={t.lassoFilterImages}
+                    />
+                    <ToggleSwitch
+                      checked={lassoFilter.shapes}
+                      onChange={() => setLassoFilter((f) => ({ ...f, shapes: !f.shapes }))}
+                      label={t.lassoFilterShapes}
+                    />
+                    <ToggleSwitch
+                      checked={lassoFilter.textBoxes}
+                      onChange={() =>
+                        setLassoFilter((f) => ({ ...f, textBoxes: !f.textBoxes }))
+                      }
+                      label={t.lassoFilterTextBoxes}
+                    />
+                    <ToggleSwitch
+                      checked={lassoFilter.tapes}
+                      onChange={() => setLassoFilter((f) => ({ ...f, tapes: !f.tapes }))}
+                      label={t.lassoFilterTape}
+                    />
+                    <ToggleSwitch
+                      checked={lassoFilter.stickyNotes}
+                      onChange={() =>
+                        setLassoFilter((f) => ({ ...f, stickyNotes: !f.stickyNotes }))
+                      }
+                      label={t.lassoFilterStickyNotes}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* 2. Pen Popover (with Draw & Hold Shape Snap toggle) */}
+              {openPopover === 'pen' && (
+                <div className="space-y-3.5">
                   <div className="grid grid-cols-3 gap-1.5">
                     {(
                       [
@@ -933,7 +1241,7 @@ export const NotebookEditor: React.FC<Props> = ({
                         key={ps.id}
                         type="button"
                         onClick={() => setPenStyle(ps.id)}
-                        className={`min-h-[38px] rounded-xl text-xs font-medium transition-colors ${
+                        className={`min-h-[36px] rounded-xl text-xs font-medium transition-colors ${
                           penStyle === ps.id
                             ? 'bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917]'
                             : 'bg-[#F2EFE8] dark:bg-[#262522] text-[#4D4941] dark:text-[#C4BFB4]'
@@ -956,6 +1264,7 @@ export const NotebookEditor: React.FC<Props> = ({
                               : ''
                           }`}
                           style={{ backgroundColor: c }}
+                          aria-label={c}
                         />
                       ))}
                     </div>
@@ -966,7 +1275,7 @@ export const NotebookEditor: React.FC<Props> = ({
                       className="w-8 h-8 rounded-lg cursor-pointer bg-transparent border-0"
                     />
                   </div>
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-2.5">
                     {PEN_WIDTHS.map((w) => (
                       <button
                         key={w}
@@ -985,12 +1294,20 @@ export const NotebookEditor: React.FC<Props> = ({
                       </button>
                     ))}
                   </div>
-                </>
+                  <div className="pt-2 border-t border-[#EAE6DC] dark:border-[#2C2A26]">
+                    <ToggleSwitch
+                      checked={drawAndHoldEnabled}
+                      onChange={() => setDrawAndHoldEnabled((v) => !v)}
+                      label={t.drawAndHoldLabel}
+                    />
+                  </div>
+                </div>
               )}
 
-              {tool === 'highlighter' && (
-                <>
-                  <div className="flex items-center gap-2.5">
+              {/* 3. Highlighter Popover */}
+              {openPopover === 'highlighter' && (
+                <div className="space-y-3.5">
+                  <div className="flex items-center justify-between gap-2">
                     {HIGHLIGHTER_COLORS.map((c) => (
                       <button
                         key={c}
@@ -1002,6 +1319,7 @@ export const NotebookEditor: React.FC<Props> = ({
                             : ''
                         }`}
                         style={{ backgroundColor: c }}
+                        aria-label={c}
                       />
                     ))}
                   </div>
@@ -1011,20 +1329,28 @@ export const NotebookEditor: React.FC<Props> = ({
                         key={w}
                         type="button"
                         onClick={() => setHighlighterWidth(w)}
-                        className={`flex-1 min-h-[38px] rounded-xl font-mono-num text-xs font-medium border ${
+                        className={`flex-1 min-h-[36px] rounded-xl border flex items-center justify-center ${
                           highlighterWidth === w
-                            ? 'border-[#1F4E46] dark:border-[#52A696] bg-[#1F4E46] dark:bg-[#52A696] text-white dark:text-[#121917]'
+                            ? 'border-[#1F4E46] dark:border-[#52A696] bg-[#1F4E46]/10'
                             : 'border-[#E4E0D6] dark:border-[#2E2C28]'
                         }`}
                       >
-                        {w}px
+                        <span
+                          className="rounded-full"
+                          style={{
+                            width: '28px',
+                            height: `${Math.round(w / 2.6)}px`,
+                            backgroundColor: highlighterColor,
+                          }}
+                        />
                       </button>
                     ))}
                   </div>
-                </>
+                </div>
               )}
 
-              {tool === 'eraser' && (
+              {/* 4. Eraser Popover */}
+              {openPopover === 'eraser' && (
                 <div className="space-y-3">
                   <div className="grid grid-cols-2 gap-2">
                     <button
@@ -1061,7 +1387,7 @@ export const NotebookEditor: React.FC<Props> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      setToolPopoverOpen(false);
+                      setOpenPopover(null);
                       setConfirmClearOpen(true);
                     }}
                     className="w-full min-h-[40px] rounded-xl border border-red-300 dark:border-red-900 text-red-700 dark:text-red-400 text-xs font-semibold hover:bg-red-50 dark:hover:bg-red-950/30 inline-flex items-center justify-center gap-1.5"
@@ -1072,26 +1398,189 @@ export const NotebookEditor: React.FC<Props> = ({
                 </div>
               )}
 
-              {tool === 'shape' && (
-                <div className="space-y-3">
-                  <div className="grid grid-cols-3 gap-1.5">
+              {/* 5. Shape Popover — STRICTLY GEOMETRIC SYMBOLS ONLY (ZERO VISIBLE TEXT LABELS!) */}
+              {openPopover === 'shape' && (
+                <div className="space-y-3.5">
+                  <div className="grid grid-cols-5 gap-1.5">
                     {(['line', 'arrow', 'rectangle', 'ellipse', 'triangle'] as ShapeKind[]).map(
                       (sk) => (
                         <button
                           key={sk}
                           type="button"
                           onClick={() => setShapeKind(sk)}
-                          className={`min-h-[38px] px-2 rounded-xl text-xs font-medium ${
+                          title={t.shapes[sk]}
+                          aria-label={t.shapes[sk]}
+                          className={`min-h-[44px] rounded-xl flex items-center justify-center transition-colors ${
                             shapeKind === sk
-                              ? 'bg-[#1F4E46] dark:bg-[#52A696] text-white dark:text-[#121917]'
-                              : 'bg-[#F2EFE8] dark:bg-[#262522]'
+                              ? 'bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917]'
+                              : 'bg-[#F2EFE8] dark:bg-[#262522] text-[#3D3A33] dark:text-[#D5D0C5] hover:bg-[#E7E2D7] dark:hover:bg-[#312F2B]'
                           }`}
                         >
-                          {t.shapes[sk]}
+                          <ShapeSymbol kind={sk} className="w-5 h-5" />
                         </button>
                       ),
                     )}
                   </div>
+
+                  {/* Color Swatches */}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      {PEN_COLORS.map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          onClick={() => setInkColor(c)}
+                          className={`w-7 h-7 rounded-full border border-black/15 ${
+                            inkColor.toLowerCase() === c.toLowerCase()
+                              ? 'ring-2 ring-[#1F4E46] dark:ring-[#52A696] ring-offset-2 ring-offset-[#FDFCF9] dark:ring-offset-[#1E1D1B]'
+                              : ''
+                          }`}
+                          style={{ backgroundColor: c }}
+                          aria-label={c}
+                        />
+                      ))}
+                    </div>
+                    {/* Soft Fill icon toggle (symbol only — filled vs outlined square) */}
+                    <button
+                      type="button"
+                      onClick={() => setShapeFillEnabled((v) => !v)}
+                      title={t.shapeFillLabel}
+                      aria-label={t.shapeFillLabel}
+                      className={`min-h-[34px] min-w-[34px] rounded-xl border flex items-center justify-center transition-colors ${
+                        shapeFillEnabled
+                          ? 'border-[#1F4E46] dark:border-[#52A696] bg-[#1F4E46]/15 dark:bg-[#52A696]/20 text-[#1F4E46] dark:text-[#78C7B8]'
+                          : 'border-[#E4E0D6] dark:border-[#2E2C28] text-[#5A564D] dark:text-[#B5B0A4]'
+                      }`}
+                    >
+                      <svg viewBox="0 0 24 24" className="w-4 h-4">
+                        <rect
+                          x="4"
+                          y="4"
+                          width="16"
+                          height="16"
+                          rx="3"
+                          fill={shapeFillEnabled ? 'currentColor' : 'none'}
+                          fillOpacity={shapeFillEnabled ? '0.35' : '0'}
+                          stroke="currentColor"
+                          strokeWidth="2"
+                        />
+                      </svg>
+                    </button>
+                  </div>
+
+                  {/* Visual Stroke Thickness Dots */}
+                  <div className="flex items-center gap-2.5">
+                    {PEN_WIDTHS.map((w) => (
+                      <button
+                        key={w}
+                        type="button"
+                        onClick={() => setStrokeWidth(w)}
+                        aria-label={`${w}px`}
+                        className={`flex-1 min-h-[36px] rounded-xl border flex items-center justify-center ${
+                          strokeWidth === w
+                            ? 'border-[#1F4E46] dark:border-[#52A696] bg-[#1F4E46]/10'
+                            : 'border-[#E4E0D6] dark:border-[#2E2C28]'
+                        }`}
+                      >
+                        <span
+                          className="rounded-full bg-current"
+                          style={{ width: `${w * 3}px`, height: `${w * 2}px` }}
+                        />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* 6. Study Tape Popover */}
+              {openPopover === 'tape' && (
+                <div className="space-y-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    {TAPE_COLORS.map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => setTapeColor(c)}
+                        className={`flex-1 h-8 rounded-xl border border-black/10 ${
+                          tapeColor === c
+                            ? 'ring-2 ring-[#1F4E46] dark:ring-[#52A696] ring-offset-2 ring-offset-[#FDFCF9] dark:ring-offset-[#1E1D1B]'
+                            : ''
+                        }`}
+                        style={{ backgroundColor: c }}
+                        aria-label={c}
+                      />
+                    ))}
+                  </div>
+
+                  {/* Tape Pattern Visual Swatches */}
+                  <div className="grid grid-cols-3 gap-2">
+                    {(['stripes', 'dots', 'solid'] as TapePattern[]).map((pat) => (
+                      <button
+                        key={pat}
+                        type="button"
+                        onClick={() => setTapePattern(pat)}
+                        aria-label={pat}
+                        className={`h-9 rounded-xl border overflow-hidden flex items-center justify-center ${
+                          tapePattern === pat
+                            ? 'border-[#1F4E46] dark:border-[#52A696] ring-2 ring-[#1F4E46]/30'
+                            : 'border-[#E4E0D6] dark:border-[#2E2C28]'
+                        }`}
+                        style={{
+                          backgroundColor: tapeColor,
+                          backgroundImage:
+                            pat === 'stripes'
+                              ? 'repeating-linear-gradient(135deg, rgba(255,255,255,0.35) 0 4px, transparent 4px 10px)'
+                              : pat === 'dots'
+                                ? 'radial-gradient(rgba(255,255,255,0.5) 1.5px, transparent 1.5px)'
+                                : 'none',
+                          backgroundSize: pat === 'dots' ? '8px 8px' : undefined,
+                        }}
+                      />
+                    ))}
+                  </div>
+
+                  {/* Active Recall Bulk Actions */}
+                  <div className="grid grid-cols-2 gap-2 pt-1 border-t border-[#EAE6DC] dark:border-[#2C2A26]">
+                    <button
+                      type="button"
+                      onClick={() => handleSetAllTapesRevealed(false)}
+                      className="min-h-[38px] rounded-xl bg-[#F2EFE8] dark:bg-[#262522] hover:bg-[#E7E2D7] dark:hover:bg-[#312F2B] text-xs font-medium inline-flex items-center justify-center gap-1.5"
+                    >
+                      <EyeOff className="w-3.5 h-3.5" />
+                      <span>{t.tapeHideAll}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSetAllTapesRevealed(true)}
+                      className="min-h-[38px] rounded-xl bg-[#F2EFE8] dark:bg-[#262522] hover:bg-[#E7E2D7] dark:hover:bg-[#312F2B] text-xs font-medium inline-flex items-center justify-center gap-1.5"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      <span>{t.tapeRevealAll}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* 7. Sticky Note Popover */}
+              {openPopover === 'sticky' && (
+                <div className="flex items-center justify-between gap-2.5">
+                  {STICKY_NOTE_COLORS.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => {
+                        setStickyColor(c);
+                        setOpenPopover(null);
+                      }}
+                      className={`w-10 h-10 rounded-xl border border-black/12 shadow-xs transition-transform ${
+                        stickyColor === c
+                          ? 'scale-105 ring-2 ring-[#1F4E46] dark:ring-[#52A696] ring-offset-2 ring-offset-[#FDFCF9] dark:ring-offset-[#1E1D1B]'
+                          : 'hover:scale-105'
+                      }`}
+                      style={{ backgroundColor: c }}
+                      aria-label={c}
+                    />
+                  ))}
                 </div>
               )}
             </div>
@@ -1099,7 +1588,7 @@ export const NotebookEditor: React.FC<Props> = ({
         )}
       </div>
 
-      {/* Main Canvas Stage + Slide-Over Drawers */}
+      {/* Main Continuous Multi-Page Stage + Slide-Over Drawers */}
       <div className="relative flex-1 flex overflow-hidden">
         {loadingPages || !activePage ? (
           <div className="flex-1 flex items-center justify-center text-sm text-[#666258] dark:text-[#A09B90] gap-2">
@@ -1108,7 +1597,9 @@ export const NotebookEditor: React.FC<Props> = ({
         ) : (
           <NotebookCanvas
             notebookId={notebook.id}
-            page={activePage}
+            pages={mergedPages}
+            activePageId={activePage.id}
+            scrollRequest={scrollRequest}
             tool={tool}
             penStyle={penStyle}
             inkColor={inkColor}
@@ -1118,22 +1609,37 @@ export const NotebookEditor: React.FC<Props> = ({
             eraserMode={eraserMode}
             eraserSize={eraserSize}
             shapeKind={shapeKind}
+            shapeFillEnabled={shapeFillEnabled}
+            drawAndHoldEnabled={drawAndHoldEnabled}
+            lassoMode={lassoMode}
+            lassoFilter={lassoFilter}
+            tapeColor={tapeColor}
+            tapePattern={tapePattern}
+            stickyColor={stickyColor}
             palmRejection={palmRejection}
             zoom={zoom}
-            pan={pan}
+            canUndo={activeUndoStack.length > 0}
+            canRedo={activeRedoStack.length > 0}
             t={t}
-            onZoomPanChange={(nextZoom, nextPan) => {
-              setZoom(nextZoom);
-              setPan(nextPan);
-            }}
+            onZoomChange={setZoom}
+            onUndo={handleUndo}
+            onRedo={handleRedo}
+            onActivePageChange={setActivePageId}
             onCommitChange={handleCommitChange}
-            onOcrSelectedStrokes={(selected) => void runHandwritingOcr(selected)}
+            onOcrSelectedStrokes={(pageId, selected) => void runHandwritingOcr(pageId, selected)}
           />
+        )}
+
+        {/* Transient notice toast */}
+        {noticeText && (
+          <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-30 px-3.5 py-2 rounded-xl bg-[#1E1D1A] dark:bg-[#F2EFE9] text-[#F6F4EF] dark:text-[#141413] text-xs font-medium shadow-lg">
+            {noticeText}
+          </div>
         )}
 
         {/* Slide-Over Pages & Bookmarks Drawer */}
         {pagesDrawerOpen && (
-          <aside className="absolute right-0 inset-y-0 z-30 w-68 sm:w-76 border-l border-[#DED9CD] dark:border-[#262522] bg-[#FDFCF9]/98 dark:bg-[#1A1917]/98 backdrop-blur-md flex flex-col shadow-xl">
+          <aside className="absolute left-0 inset-y-0 z-30 w-68 sm:w-76 border-r border-[#DED9CD] dark:border-[#262522] bg-[#FDFCF9]/98 dark:bg-[#1A1917]/98 backdrop-blur-md flex flex-col shadow-xl">
             <div className="px-4 py-3 border-b border-[#EAE6DC] dark:border-[#262522] flex items-center justify-between gap-2">
               <div className="flex items-center gap-1 p-0.5 rounded-lg bg-[#F0ECE3] dark:bg-[#252420]">
                 <button
@@ -1145,7 +1651,7 @@ export const NotebookEditor: React.FC<Props> = ({
                       : 'text-[#666258] dark:text-[#A09B90]'
                   }`}
                 >
-                  {t.pagesDrawerTitle} ({pages.length})
+                  {t.pagesDrawerTitle} ({mergedPages.length})
                 </button>
                 <button
                   type="button"
@@ -1180,11 +1686,11 @@ export const NotebookEditor: React.FC<Props> = ({
                     <PageThumbnail
                       key={p.id}
                       notebookId={notebook.id}
-                      page={activePage && p.id === activePage.id ? activePage : p}
+                      page={p}
                       active={activePage?.id === p.id}
-                      canDelete={pages.length > 1}
+                      canDelete={mergedPages.length > 1}
                       onSelect={() => {
-                        void switchToPage(p.id);
+                        jumpToPage(p.id);
                         if (window.innerWidth < 768) setPagesDrawerOpen(false);
                       }}
                       onDelete={() => setConfirmDeletePage(p)}
@@ -1244,7 +1750,7 @@ export const NotebookEditor: React.FC<Props> = ({
                     key={m.page.id}
                     type="button"
                     onClick={() => {
-                      void switchToPage(m.page.id);
+                      jumpToPage(m.page.id);
                       if (window.innerWidth < 768) setSearchDrawerOpen(false);
                     }}
                     className="w-full text-left p-3 rounded-xl border border-[#EAE6DC] dark:border-[#2A2825] hover:bg-[#F3EFE6] dark:hover:bg-[#252420] transition-colors space-y-1"
@@ -1298,7 +1804,16 @@ export const NotebookEditor: React.FC<Props> = ({
         onCancel={() => setConfirmClearOpen(false)}
         onConfirm={() => {
           setConfirmClearOpen(false);
-          handleCommitChange({ strokes: [], shapes: [], textBoxes: [] });
+          if (activePage) {
+            handleCommitChange(activePage.id, {
+              strokes: [],
+              shapes: [],
+              textBoxes: [],
+              tapes: [],
+              stickyNotes: [],
+              images: [],
+            });
+          }
         }}
       />
 

@@ -101,7 +101,30 @@ export interface Translations {
   toolShape: string;
   toolLasso: string;
   toolText: string;
+  toolTape: string;
+  toolSticky: string;
+  toolImage: string;
   toolPan: string;
+  lassoSelectionTitle: string;
+  lassoTypeLabel: string;
+  lassoFreehand: string;
+  lassoRectangular: string;
+  lassoIncludedLabel: string;
+  lassoFilterHandwriting: string;
+  lassoFilterImages: string;
+  lassoFilterShapes: string;
+  lassoFilterTextBoxes: string;
+  lassoFilterTape: string;
+  lassoFilterStickyNotes: string;
+  drawAndHoldLabel: string;
+  shapeFillLabel: string;
+  tapeHideAll: string;
+  tapeRevealAll: string;
+  tapeHint: string;
+  stickyPlaceholder: string;
+  stickyTapHint: string;
+  imageInsertLabel: string;
+  imageLimitReached: string;
   penFountain: string;
   penBallpoint: string;
   penBrush: string;
@@ -253,7 +276,30 @@ const id: Translations = {
   toolShape: 'Bentuk',
   toolLasso: 'Lasso',
   toolText: 'Teks',
+  toolTape: 'Pita Belajar',
+  toolSticky: 'Catatan Tempel',
+  toolImage: 'Sisipkan Gambar',
   toolPan: 'Geser',
+  lassoSelectionTitle: 'Seleksi Lasso',
+  lassoTypeLabel: 'Tipe Lasso',
+  lassoFreehand: 'Bebas',
+  lassoRectangular: 'Kotak',
+  lassoIncludedLabel: 'Termasuk dalam Seleksi',
+  lassoFilterHandwriting: 'Tulisan Tangan',
+  lassoFilterImages: 'Gambar',
+  lassoFilterShapes: 'Bentuk',
+  lassoFilterTextBoxes: 'Kotak Teks',
+  lassoFilterTape: 'Pita Belajar',
+  lassoFilterStickyNotes: 'Catatan Tempel',
+  drawAndHoldLabel: 'Tahan ujung garis jadi bentuk rapi',
+  shapeFillLabel: 'Isi warna lembut',
+  tapeHideAll: 'Tutup Semua',
+  tapeRevealAll: 'Buka Semua',
+  tapeHint: 'Seret di atas teks untuk menutup; ketuk pita untuk mengintip',
+  stickyPlaceholder: 'Tulis catatan singkat...',
+  stickyTapHint: 'Ketuk area halaman untuk menempel catatan',
+  imageInsertLabel: 'Sisipkan Gambar',
+  imageLimitReached: 'Maksimal 12 gambar per halaman.',
   penFountain: 'Fountain',
   penBallpoint: 'Pulpen',
   penBrush: 'Kuas',
@@ -424,7 +470,30 @@ const en: Translations = {
   toolShape: 'Shapes',
   toolLasso: 'Lasso',
   toolText: 'Text',
+  toolTape: 'Study Tape',
+  toolSticky: 'Sticky Note',
+  toolImage: 'Insert Image',
   toolPan: 'Pan',
+  lassoSelectionTitle: 'Lasso Selection',
+  lassoTypeLabel: 'Lasso Type',
+  lassoFreehand: 'Freehand',
+  lassoRectangular: 'Rectangular',
+  lassoIncludedLabel: 'Included in Selection',
+  lassoFilterHandwriting: 'Handwriting',
+  lassoFilterImages: 'Images',
+  lassoFilterShapes: 'Shapes',
+  lassoFilterTextBoxes: 'Text Boxes',
+  lassoFilterTape: 'Tape',
+  lassoFilterStickyNotes: 'Sticky Notes',
+  drawAndHoldLabel: 'Draw & hold to snap shapes',
+  shapeFillLabel: 'Soft fill',
+  tapeHideAll: 'Hide All',
+  tapeRevealAll: 'Reveal All',
+  tapeHint: 'Drag over terms to mask; tap any tape strip to peek',
+  stickyPlaceholder: 'Write a quick note...',
+  stickyTapHint: 'Tap anywhere on the page to place a sticky note',
+  imageInsertLabel: 'Insert Image',
+  imageLimitReached: 'Maximum 12 images per page.',
   penFountain: 'Fountain',
   penBallpoint: 'Ballpoint',
   penBrush: 'Brush',

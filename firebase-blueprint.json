@@ -229,6 +229,18 @@
           "type": "array",
           "description": "Bounded array of up to 150 typed text boxes."
         },
+        "tapes": {
+          "type": "array",
+          "description": "Optional bounded array of up to 80 study tape strips for active recall."
+        },
+        "stickyNotes": {
+          "type": "array",
+          "description": "Optional bounded array of up to 40 colored sticky notes."
+        },
+        "images": {
+          "type": "array",
+          "description": "Optional bounded array of up to 12 compressed images inserted on the page."
+        },
         "recognizedText": {
           "type": "string",
           "maxLength": 10000

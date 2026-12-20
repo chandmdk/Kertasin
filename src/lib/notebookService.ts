@@ -24,10 +24,13 @@ import {
   type LanguageCode,
   type NotebookItem,
   type NotebookPage,
+  type PageImageData,
   type PaperColor,
   type PaperTemplate,
   type ShapeData,
+  type StickyNoteData,
   type StrokeData,
+  type StudyTapeData,
   type TextBoxData,
   type ThemeMode,
   type UserProfile,
@@ -511,6 +514,9 @@ export async function addNotebookPage(
     strokes?: StrokeData[];
     shapes?: ShapeData[];
     textBoxes?: TextBoxData[];
+    tapes?: StudyTapeData[];
+    stickyNotes?: StickyNoteData[];
+    images?: PageImageData[];
     recognizedText?: string;
     pdfBgDataUrl?: string;
     pdfPageIndex?: number;
@@ -532,6 +538,9 @@ export async function addNotebookPage(
     strokes: (input.strokes || []).slice(0, BLUEPRINT_LIMITS.MAX_STROKES),
     shapes: (input.shapes || []).slice(0, BLUEPRINT_LIMITS.MAX_SHAPES),
     textBoxes: (input.textBoxes || []).slice(0, BLUEPRINT_LIMITS.MAX_TEXTBOXES),
+    tapes: (input.tapes || []).slice(0, BLUEPRINT_LIMITS.MAX_TAPES),
+    stickyNotes: (input.stickyNotes || []).slice(0, BLUEPRINT_LIMITS.MAX_STICKY_NOTES),
+    images: (input.images || []).slice(0, BLUEPRINT_LIMITS.MAX_IMAGES),
     recognizedText: clampString(input.recognizedText || '', BLUEPRINT_LIMITS.MAX_RECOGNIZED_TEXT),
     pdfBgDataUrl: (input.pdfBgDataUrl || '').slice(0, BLUEPRINT_LIMITS.MAX_PDF_BG_LENGTH),
     pdfPageIndex: typeof input.pdfPageIndex === 'number' ? input.pdfPageIndex : -1,
@@ -558,6 +567,9 @@ export async function savePageContent(
     strokes: StrokeData[];
     shapes: ShapeData[];
     textBoxes: TextBoxData[];
+    tapes?: StudyTapeData[];
+    stickyNotes?: StickyNoteData[];
+    images?: PageImageData[];
     recognizedText: string;
   },
   notebookSearchPreview?: string,
@@ -569,6 +581,9 @@ export async function savePageContent(
       strokes: content.strokes.slice(0, BLUEPRINT_LIMITS.MAX_STROKES),
       shapes: content.shapes.slice(0, BLUEPRINT_LIMITS.MAX_SHAPES),
       textBoxes: content.textBoxes.slice(0, BLUEPRINT_LIMITS.MAX_TEXTBOXES),
+      tapes: (content.tapes || []).slice(0, BLUEPRINT_LIMITS.MAX_TAPES),
+      stickyNotes: (content.stickyNotes || []).slice(0, BLUEPRINT_LIMITS.MAX_STICKY_NOTES),
+      images: (content.images || []).slice(0, BLUEPRINT_LIMITS.MAX_IMAGES),
       recognizedText: clampString(content.recognizedText || '', BLUEPRINT_LIMITS.MAX_RECOGNIZED_TEXT),
       updatedAt: serverTimestamp(),
     });

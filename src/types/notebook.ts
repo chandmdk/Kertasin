@@ -21,8 +21,21 @@ export type ToolType =
   | 'eraser'
   | 'shape'
   | 'lasso'
+  | 'tape'
   | 'text'
+  | 'sticky'
   | 'pan';
+
+export type LassoMode = 'freehand' | 'rectangular';
+
+export interface LassoFilter {
+  handwriting: boolean;
+  shapes: boolean;
+  textBoxes: boolean;
+  images: boolean;
+  tapes: boolean;
+  stickyNotes: boolean;
+}
 
 export type PenStyle = 'fountain' | 'ballpoint' | 'brush';
 
@@ -60,6 +73,38 @@ export interface TextBoxData {
   fontSize: number;
   color: string;
   bold: boolean;
+}
+
+export type TapePattern = 'stripes' | 'dots' | 'solid';
+
+export interface StudyTapeData {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  color: string;
+  pattern: TapePattern;
+  revealed: boolean;
+}
+
+export interface StickyNoteData {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  text: string;
+  color: string;
+}
+
+export interface PageImageData {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  dataUrl: string;
 }
 
 export interface UserProfile {
@@ -114,6 +159,9 @@ export interface NotebookPage {
   strokes: StrokeData[];
   shapes: ShapeData[];
   textBoxes: TextBoxData[];
+  tapes?: StudyTapeData[];
+  stickyNotes?: StickyNoteData[];
+  images?: PageImageData[];
   recognizedText: string;
   pdfBgDataUrl: string;
   pdfPageIndex: number;
@@ -134,6 +182,10 @@ export const BLUEPRINT_LIMITS = {
   MAX_STROKES: 400,
   MAX_SHAPES: 200,
   MAX_TEXTBOXES: 150,
+  MAX_TAPES: 80,
+  MAX_STICKY_NOTES: 40,
+  MAX_IMAGES: 12,
+  MAX_IMAGE_DATA_URL: 140000,
   MAX_RECOGNIZED_TEXT: 10000,
   MAX_PDF_BG_LENGTH: 350000,
   DEFAULT_PAGE_WIDTH: 794,

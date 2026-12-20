@@ -1,6 +1,13 @@
 import React, { useEffect, useRef } from 'react';
 import { Bookmark, Trash2 } from 'lucide-react';
-import { drawPaperTemplate, drawShape, drawStroke, drawTextBoxOnCanvas } from '../lib/paperTemplates';
+import {
+  drawPaperTemplate,
+  drawShape,
+  drawStickyNoteOnCanvas,
+  drawStroke,
+  drawStudyTapeOnCanvas,
+  drawTextBoxOnCanvas,
+} from '../lib/paperTemplates';
 import { getPdfPageAsset } from '../lib/pdfCache';
 import type { NotebookPage } from '../types/notebook';
 
@@ -56,9 +63,24 @@ export const PageThumbnail: React.FC<Props> = ({
       }
 
       if (cancelled) return;
+      for (const pageImg of page.images ?? []) {
+        await new Promise<void>((resolve) => {
+          const el = new Image();
+          el.onload = () => {
+            if (!cancelled) ctx.drawImage(el, pageImg.x, pageImg.y, pageImg.width, pageImg.height);
+            resolve();
+          };
+          el.onerror = () => resolve();
+          el.src = pageImg.dataUrl;
+        });
+      }
+
+      if (cancelled) return;
       for (const s of page.strokes) drawStroke(ctx, s);
       for (const sh of page.shapes) drawShape(ctx, sh);
+      for (const tape of page.tapes ?? []) drawStudyTapeOnCanvas(ctx, tape);
       for (const tb of page.textBoxes) drawTextBoxOnCanvas(ctx, tb);
+      for (const note of page.stickyNotes ?? []) drawStickyNoteOnCanvas(ctx, note);
       ctx.restore();
     };
 

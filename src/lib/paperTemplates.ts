@@ -1,8 +1,11 @@
 import type {
+  PageImageData,
   PaperColor,
   PaperTemplate,
   ShapeData,
+  StickyNoteData,
   StrokeData,
+  StudyTapeData,
   TextBoxData,
 } from '../types/notebook';
 
@@ -427,7 +430,147 @@ export function drawTextBoxOnCanvas(ctx: CanvasRenderingContext2D, box: TextBoxD
   ctx.restore();
 }
 
-/** Composite an entire page (template or PDF bg + strokes + shapes + text boxes) into a PNG data URL */
+/** Draw a Study Tape strip (opaque patterned tape when hidden, subtle dashed frame when revealed) */
+export function drawStudyTapeOnCanvas(
+  ctx: CanvasRenderingContext2D,
+  tape: StudyTapeData,
+  isSelected = false,
+) {
+  const { x, y, width: w, height: h, color, pattern, revealed } = tape;
+  if (w <= 2 || h <= 2) return;
+  const r = Math.min(5, w / 2, h / 2);
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, r);
+
+  if (revealed) {
+    ctx.fillStyle = color;
+    ctx.globalAlpha = 0.14;
+    ctx.fill();
+    ctx.globalAlpha = 0.65;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([4, 3]);
+    ctx.stroke();
+  } else {
+    ctx.fillStyle = color;
+    ctx.globalAlpha = 0.96;
+    ctx.fill();
+
+    // Subtle texture pattern inside tape strip
+    ctx.save();
+    ctx.clip();
+    if (pattern === 'stripes') {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.34)';
+      ctx.lineWidth = 3;
+      const step = 12;
+      for (let dx = -h; dx < w + h; dx += step) {
+        ctx.beginPath();
+        ctx.moveTo(x + dx, y + h);
+        ctx.lineTo(x + dx + h, y);
+        ctx.stroke();
+      }
+    } else if (pattern === 'dots') {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
+      const step = 10;
+      for (let py = y + 5; py < y + h; py += step) {
+        for (let px = x + 5; px < x + w; px += step) {
+          ctx.beginPath();
+          ctx.arc(px, py, 1.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+    ctx.restore();
+
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.14)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+
+  if (isSelected) {
+    ctx.setLineDash([4, 4]);
+    ctx.strokeStyle = '#1F4E46';
+    ctx.lineWidth = 1.6;
+    ctx.globalAlpha = 0.9;
+    ctx.strokeRect(x - 4, y - 4, w + 8, h + 8);
+  }
+  ctx.restore();
+}
+
+/** Draw a colored sticky note card with folded corner and wrapped text (for export & thumbnails) */
+export function drawStickyNoteOnCanvas(ctx: CanvasRenderingContext2D, note: StickyNoteData) {
+  const { x, y, width: w, height: h, color, text } = note;
+  ctx.save();
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.14)';
+  ctx.shadowBlur = 10;
+  ctx.shadowOffsetY = 4;
+
+  // Card body with folded bottom-right corner
+  const fold = 14;
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x + w, y);
+  ctx.lineTo(x + w, y + h - fold);
+  ctx.lineTo(x + w - fold, y + h);
+  ctx.lineTo(x, y + h);
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.fill();
+
+  ctx.shadowColor = 'transparent';
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.08)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // Top tint bar
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.06)';
+  ctx.fillRect(x, y, w, 18);
+
+  // Folded corner flap
+  ctx.beginPath();
+  ctx.moveTo(x + w - fold, y + h);
+  ctx.lineTo(x + w - fold, y + h - fold);
+  ctx.lineTo(x + w, y + h - fold);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.1)';
+  ctx.fill();
+
+  if (text.trim()) {
+    ctx.fillStyle = '#24221E';
+    ctx.font = '500 13px "Plus Jakarta Sans", sans-serif';
+    ctx.textBaseline = 'top';
+    const maxWidth = Math.max(40, w - 20);
+    const lineHeight = 18;
+    let cursorY = y + 26;
+    const paragraphs = text.split('\n');
+    for (const para of paragraphs) {
+      const words = para.split(' ');
+      let line = '';
+      for (const word of words) {
+        const testLine = line ? `${line} ${word}` : word;
+        if (ctx.measureText(testLine).width > maxWidth && line) {
+          if (cursorY + lineHeight <= y + h - 8) {
+            ctx.fillText(line, x + 10, cursorY);
+          }
+          line = word;
+          cursorY += lineHeight;
+        } else {
+          line = testLine;
+        }
+      }
+      if (cursorY + lineHeight <= y + h - 8) {
+        ctx.fillText(line, x + 10, cursorY);
+      }
+      cursorY += lineHeight;
+    }
+  }
+
+  ctx.restore();
+}
+
+/** Composite an entire page (template/PDF + images + strokes + shapes + tapes + text boxes + sticky notes) into a PNG data URL */
 export async function renderPageToDataUrl(
   page: {
     width: number;
@@ -437,6 +580,9 @@ export async function renderPageToDataUrl(
     strokes: StrokeData[];
     shapes: ShapeData[];
     textBoxes: TextBoxData[];
+    tapes?: StudyTapeData[];
+    stickyNotes?: StickyNoteData[];
+    images?: PageImageData[];
     pdfBgDataUrl?: string;
   },
   pdfOverrideUrl?: string | null,
@@ -464,14 +610,32 @@ export async function renderPageToDataUrl(
     });
   }
 
+  for (const pageImg of page.images ?? []) {
+    await new Promise<void>((resolve) => {
+      const el = new Image();
+      el.onload = () => {
+        ctx.drawImage(el, pageImg.x, pageImg.y, pageImg.width, pageImg.height);
+        resolve();
+      };
+      el.onerror = () => resolve();
+      el.src = pageImg.dataUrl;
+    });
+  }
+
   for (const stroke of page.strokes) {
     drawStroke(ctx, stroke);
   }
   for (const shape of page.shapes) {
     drawShape(ctx, shape);
   }
+  for (const tape of page.tapes ?? []) {
+    drawStudyTapeOnCanvas(ctx, tape);
+  }
   for (const box of page.textBoxes) {
     drawTextBoxOnCanvas(ctx, box);
+  }
+  for (const note of page.stickyNotes ?? []) {
+    drawStickyNoteOnCanvas(ctx, note);
   }
 
   return canvas.toDataURL('image/png');
