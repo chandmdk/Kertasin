@@ -33,6 +33,23 @@ export interface Translations {
   newFolder: string;
   importPdf: string;
   importingPdf: string;
+  importPdfTitle: string;
+  importPdfSubtitle: string;
+  importPdfChooseBtn: string;
+  importPdfDropHint: string;
+  importPdfLimitNote: string;
+  importPdfSavingCloud: string;
+  importPdfTryAnother: string;
+  importPdfPasswordTitle: string;
+  importPdfPasswordPlaceholder: string;
+  importPdfUnlockBtn: string;
+  importPdfErrNotPdf: string;
+  importPdfErrEmpty: string;
+  importPdfErrTooLarge: string;
+  importPdfErrInvalidPassword: string;
+  importPdfErrCorrupt: string;
+  importPdfErrTimeout: string;
+  importPdfErrGeneric: string;
   searchPlaceholder: string;
   noSearchResults: string;
   emptyLibraryTitle: string;
@@ -167,7 +184,24 @@ const id: Translations = {
   newNotebook: 'Buku Baru',
   newFolder: 'Folder Baru',
   importPdf: 'Impor PDF',
-  importingPdf: 'Membaca halaman PDF...',
+  importingPdf: 'Memproses halaman PDF...',
+  importPdfTitle: 'Impor Dokumen PDF',
+  importPdfSubtitle: 'Pilih file PDF dari perangkat Anda untuk dijadikan buku catatan yang bisa dicorat-coret.',
+  importPdfChooseBtn: 'Pilih File PDF',
+  importPdfDropHint: 'atau seret & lepas file PDF ke area ini',
+  importPdfLimitNote: 'Maksimal 40 halaman pertama · ukuran file hingga 60 MB',
+  importPdfSavingCloud: 'Menyimpan halaman ke cloud...',
+  importPdfTryAnother: 'Pilih File Lain',
+  importPdfPasswordTitle: 'PDF ini dilindungi kata sandi',
+  importPdfPasswordPlaceholder: 'Masukkan kata sandi PDF...',
+  importPdfUnlockBtn: 'Buka & Impor',
+  importPdfErrNotPdf: 'File yang dipilih bukan dokumen PDF yang valid.',
+  importPdfErrEmpty: 'File PDF kosong atau tidak dapat dibaca.',
+  importPdfErrTooLarge: 'Ukuran file PDF melebihi batas maksimal 60 MB.',
+  importPdfErrInvalidPassword: 'Kata sandi PDF salah. Silakan coba lagi.',
+  importPdfErrCorrupt: 'File PDF tampak rusak atau formatnya tidak didukung.',
+  importPdfErrTimeout: 'Waktu membaca PDF habis. Coba file lain atau muat ulang halaman.',
+  importPdfErrGeneric: 'Gagal mengimpor PDF. Periksa koneksi internet Anda lalu coba lagi.',
   searchPlaceholder: 'Cari judul buku, folder, teks ketik, atau tulisan tangan...',
   noSearchResults: 'Tidak ditemukan catatan yang cocok.',
   emptyLibraryTitle: 'Rak buku masih kosong',
@@ -321,7 +355,24 @@ const en: Translations = {
   newNotebook: 'New Notebook',
   newFolder: 'New Folder',
   importPdf: 'Import PDF',
-  importingPdf: 'Reading PDF pages...',
+  importingPdf: 'Processing PDF pages...',
+  importPdfTitle: 'Import PDF Document',
+  importPdfSubtitle: 'Choose a PDF file from your device to annotate as a synced notebook.',
+  importPdfChooseBtn: 'Choose PDF File',
+  importPdfDropHint: 'or drag and drop a PDF file here',
+  importPdfLimitNote: 'Up to first 40 pages · file size up to 60 MB',
+  importPdfSavingCloud: 'Saving pages to cloud...',
+  importPdfTryAnother: 'Choose Another File',
+  importPdfPasswordTitle: 'This PDF is password-protected',
+  importPdfPasswordPlaceholder: 'Enter PDF password...',
+  importPdfUnlockBtn: 'Unlock & Import',
+  importPdfErrNotPdf: 'The selected file is not a valid PDF document.',
+  importPdfErrEmpty: 'The selected PDF file is empty or unreadable.',
+  importPdfErrTooLarge: 'PDF file exceeds the 60 MB size limit.',
+  importPdfErrInvalidPassword: 'Incorrect PDF password. Please try again.',
+  importPdfErrCorrupt: 'This PDF appears to be corrupted or unsupported.',
+  importPdfErrTimeout: 'Timed out while reading the PDF. Try another file or reload.',
+  importPdfErrGeneric: 'Failed to import PDF. Check your connection and try again.',
   searchPlaceholder: 'Search titles, folders, typed text, or handwriting...',
   noSearchResults: 'No matching notes found.',
   emptyLibraryTitle: 'Your shelf is empty',

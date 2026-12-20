@@ -48,9 +48,15 @@ function clampString(val: string, max: number): string {
 function toMillis(ts: unknown): number {
   if (!ts) return 0;
   if (typeof ts === 'number') return ts;
-  if (typeof ts === 'object' && ts !== null && 'toMillis' in ts) {
-    const fn = (ts as { toMillis?: () => number }).toMillis;
-    if (typeof fn === 'function') return fn();
+  if (ts instanceof Date) return ts.getTime();
+  if (typeof ts === 'object') {
+    const candidate = ts as { toMillis?: () => number; seconds?: number; nanoseconds?: number };
+    if (typeof candidate.toMillis === 'function') {
+      return candidate.toMillis();
+    }
+    if (typeof candidate.seconds === 'number') {
+      return candidate.seconds * 1000 + Math.floor((candidate.nanoseconds || 0) / 1_000_000);
+    }
   }
   return 0;
 }
@@ -330,6 +336,7 @@ export async function createPdfNotebook(
     coverPattern: CoverPattern;
     pages: ImportedPdfPagePayload[];
   },
+  onProgress?: (saved: number, total: number) => void,
 ): Promise<NotebookItem> {
   const id = makeSafeId('pdf');
   const path = `users/${uid}/notebooks/${id}`;
@@ -356,38 +363,50 @@ export async function createPdfNotebook(
   try {
     await setDoc(doc(db, 'users', uid, 'notebooks', id), notebook);
 
-    // Write pages in batches of 15 to respect payload limits cleanly
-    for (let i = 0; i < input.pages.length; i++) {
-      const p = input.pages[i];
-      const pageId = makeSafeId(`pg${i + 1}`);
-      const safeCloudUrl =
-        p.cloudDataUrl.length <= BLUEPRINT_LIMITS.MAX_PDF_BG_LENGTH ? p.cloudDataUrl : '';
+    // Write pages in chunks of 5 per batch (<= 1.75MB per batch, safely under Firestore 10MB limit)
+    const BATCH_SIZE = 5;
+    const total = input.pages.length;
 
-      // Always store HD asset locally in IndexedDB for ultra-crisp rendering on this device
-      if (p.hdDataUrl) {
-        await savePdfPageAsset(`${id}_${pageId}`, p.hdDataUrl);
+    for (let start = 0; start < total; start += BATCH_SIZE) {
+      const chunk = input.pages.slice(start, start + BATCH_SIZE);
+      const batch = writeBatch(db);
+      const cacheTasks: Promise<void>[] = [];
+
+      for (let offset = 0; offset < chunk.length; offset++) {
+        const index = start + offset;
+        const p = chunk[offset];
+        const pageId = makeSafeId(`pg${index + 1}`);
+        const safeCloudUrl =
+          p.cloudDataUrl.length <= BLUEPRINT_LIMITS.MAX_PDF_BG_LENGTH ? p.cloudDataUrl : '';
+
+        if (p.hdDataUrl) {
+          cacheTasks.push(savePdfPageAsset(`${id}_${pageId}`, p.hdDataUrl));
+        }
+
+        const pageDoc: NotebookPage = {
+          id: pageId,
+          ownerId: uid,
+          notebookId: id,
+          pageNumber: index + 1,
+          template: 'blank',
+          paperColor: 'white',
+          width: Math.max(300, Math.min(3000, Math.round(p.width))),
+          height: Math.max(300, Math.min(4000, Math.round(p.height))),
+          bookmarked: false,
+          strokes: [],
+          shapes: [],
+          textBoxes: [],
+          recognizedText: '',
+          pdfBgDataUrl: safeCloudUrl,
+          pdfPageIndex: p.pageIndex,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        batch.set(doc(db, 'users', uid, 'notebooks', id, 'pages', pageId), pageDoc);
       }
 
-      const pageDoc: NotebookPage = {
-        id: pageId,
-        ownerId: uid,
-        notebookId: id,
-        pageNumber: i + 1,
-        template: 'blank',
-        paperColor: 'white',
-        width: Math.max(300, Math.min(3000, Math.round(p.width))),
-        height: Math.max(300, Math.min(4000, Math.round(p.height))),
-        bookmarked: false,
-        strokes: [],
-        shapes: [],
-        textBoxes: [],
-        recognizedText: '',
-        pdfBgDataUrl: safeCloudUrl,
-        pdfPageIndex: p.pageIndex,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
-      await setDoc(doc(db, 'users', uid, 'notebooks', id, 'pages', pageId), pageDoc);
+      await Promise.all([batch.commit(), ...cacheTasks]);
+      onProgress?.(Math.min(start + chunk.length, total), total);
     }
 
     return notebook;

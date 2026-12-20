@@ -54,6 +54,7 @@ function KertasApp() {
   const [notebooks, setNotebooks] = useState<NotebookItem[]>([]);
   const [loadingLibrary, setLoadingLibrary] = useState(false);
   const [activeNotebookId, setActiveNotebookId] = useState<string | null>(null);
+  const [openedNotebookFallback, setOpenedNotebookFallback] = useState<NotebookItem | null>(null);
 
   const t = translations[language];
 
@@ -103,6 +104,7 @@ function KertasApp() {
         setFolders([]);
         setNotebooks([]);
         setActiveNotebookId(null);
+        setOpenedNotebookFallback(null);
       }
     });
     return unsub;
@@ -154,11 +156,13 @@ function KertasApp() {
 
   const handleSignOut = async () => {
     setActiveNotebookId(null);
+    setOpenedNotebookFallback(null);
     await logoutUser();
   };
 
   const activeNotebook = activeNotebookId
-    ? notebooks.find((n) => n.id === activeNotebookId) || null
+    ? notebooks.find((n) => n.id === activeNotebookId) ||
+      (openedNotebookFallback?.id === activeNotebookId ? openedNotebookFallback : null)
     : null;
 
   if (!authReady) {
@@ -194,7 +198,10 @@ function KertasApp() {
           language={language}
           t={t}
           onToggleTheme={handleToggleTheme}
-          onBack={() => setActiveNotebookId(null)}
+          onBack={() => {
+            setActiveNotebookId(null);
+            setOpenedNotebookFallback(null);
+          }}
         />
         <OfflineBanner t={t} />
       </>
@@ -214,7 +221,10 @@ function KertasApp() {
         onToggleTheme={handleToggleTheme}
         onToggleLanguage={handleToggleLanguage}
         onSignOut={() => void handleSignOut()}
-        onOpenNotebook={(nb) => setActiveNotebookId(nb.id)}
+        onOpenNotebook={(nb) => {
+          setOpenedNotebookFallback(nb);
+          setActiveNotebookId(nb.id);
+        }}
       />
       <OfflineBanner t={t} />
     </>

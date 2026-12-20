@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   BookOpen,
   FileUp,
@@ -14,20 +14,18 @@ import {
   Trash2,
   Edit3,
   ChevronRight,
-  Loader2,
   X,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { NotebookCoverCard } from './NotebookCoverCard';
 import { CreateNotebookModal } from './CreateNotebookModal';
 import { CreateFolderModal } from './CreateFolderModal';
+import { ImportPdfModal } from './ImportPdfModal';
 import { ConfirmDialog } from './ConfirmDialog';
 import { PWAInstallButton } from './PWAInstallButton';
-import { extractPdfPages } from '../lib/pdfUtils';
 import {
   createFolder,
   createNotebook,
-  createPdfNotebook,
   deleteFolder,
   deleteNotebook,
   toggleNotebookFavorite,
@@ -85,9 +83,7 @@ export const LibraryView: React.FC<Props> = ({
   const [pendingDeleteNotebook, setPendingDeleteNotebook] = useState<NotebookItem | null>(null);
   const [pendingDeleteFolder, setPendingDeleteFolder] = useState<FolderItem | null>(null);
 
-  const [importingPdf, setImportingPdf] = useState<{ current: number; total: number } | null>(null);
-  const [importError, setImportError] = useState('');
-  const pdfInputRef = useRef<HTMLInputElement | null>(null);
+  const [importModalOpen, setImportModalOpen] = useState(false);
 
   const activeFolder = useMemo(
     () => folders.find((f) => f.id === activeFolderId) || null,
@@ -161,37 +157,6 @@ export const LibraryView: React.FC<Props> = ({
     }
   };
 
-  const handlePdfFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-
-    setImportError('');
-    setImportingPdf({ current: 1, total: 1 });
-    try {
-      const pages = await extractPdfPages(file, (current, total) => {
-        setImportingPdf({ current, total });
-      });
-      if (pages.length === 0) {
-        throw new Error('PDF contains no readable pages.');
-      }
-      const cleanName = file.name.replace(/\.pdf$/i, '').trim() || 'PDF Document';
-      const created = await createPdfNotebook(user.uid, {
-        title: cleanName,
-        folderId: activeFolderId,
-        coverStyle: 'ink-slate',
-        coverColor: '#2B313B',
-        coverPattern: 'photo',
-        pages,
-      });
-      onOpenNotebook(created);
-    } catch (err: unknown) {
-      setImportError(err instanceof Error ? err.message : 'Failed to import PDF.');
-    } finally {
-      setImportingPdf(null);
-    }
-  };
-
   const currentHeading = useMemo(() => {
     if (section === 'favorites') return t.navFavorites;
     if (section === 'search') return t.navSearch;
@@ -202,14 +167,6 @@ export const LibraryView: React.FC<Props> = ({
 
   return (
     <div className="min-h-screen flex bg-[#F6F4EF] dark:bg-[#141413] text-[#1E1D1A] dark:text-[#F2EFE9]">
-      {/* Hidden PDF File Input */}
-      <input
-        ref={pdfInputRef}
-        type="file"
-        accept="application/pdf,.pdf"
-        onChange={handlePdfFileChange}
-        className="hidden"
-      />
 
       {/* Desktop / Tablet / iPad Sidebar */}
       <aside className="hidden md:flex md:w-64 lg:w-68 shrink-0 flex-col border-r border-[#E4E0D6] dark:border-[#262522] bg-[#FDFCF9] dark:bg-[#1A1917]">
@@ -460,8 +417,7 @@ export const LibraryView: React.FC<Props> = ({
 
             <button
               type="button"
-              onClick={() => pdfInputRef.current?.click()}
-              disabled={!!importingPdf}
+              onClick={() => setImportModalOpen(true)}
               className="min-h-[40px] px-3.5 rounded-xl border border-[#D8D2C5] dark:border-[#34322E] bg-[#FDFCF9] dark:bg-[#1E1D1B] text-xs font-semibold text-[#1E1D1A] dark:text-[#F2EFE9] hover:bg-[#EFEBE2] dark:hover:bg-[#2A2825] transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0"
             >
               <FileUp className="w-4 h-4 text-[#1F4E46] dark:text-[#52A696]" />
@@ -512,31 +468,6 @@ export const LibraryView: React.FC<Props> = ({
 
         {/* Main Scrollable Shelf Workspace */}
         <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-8 py-6 sm:py-8 space-y-6">
-          {/* Import PDF progress or error */}
-          {importingPdf && (
-            <div className="rounded-xl border border-[#1F4E46]/25 dark:border-[#52A696]/30 bg-[#FDFCF9] dark:bg-[#1E1D1B] p-4 flex items-center gap-3 text-sm">
-              <Loader2 className="w-5 h-5 animate-spin text-[#1F4E46] dark:text-[#52A696] shrink-0" />
-              <span className="font-medium">
-                {t.importingPdf}{' '}
-                <span className="font-mono-num">
-                  ({importingPdf.current} / {importingPdf.total})
-                </span>
-              </span>
-            </div>
-          )}
-
-          {importError && (
-            <div className="rounded-xl border border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/40 p-4 flex items-center justify-between gap-3 text-sm text-red-800 dark:text-red-300">
-              <span>{importError}</span>
-              <button
-                type="button"
-                onClick={() => setImportError('')}
-                className="p-1 hover:opacity-75"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-          )}
 
           {/* Mobile Search Input when Search Tab is Active */}
           {section === 'search' && (
@@ -617,8 +548,7 @@ export const LibraryView: React.FC<Props> = ({
             </button>
             <button
               type="button"
-              onClick={() => pdfInputRef.current?.click()}
-              disabled={!!importingPdf}
+              onClick={() => setImportModalOpen(true)}
               className="min-h-[44px] px-3.5 rounded-xl border border-[#D8D2C5] dark:border-[#34322E] bg-[#FDFCF9] dark:bg-[#1E1D1B] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
             >
               <FileUp className="w-4 h-4 text-[#1F4E46] dark:text-[#52A696]" />
@@ -747,7 +677,7 @@ export const LibraryView: React.FC<Props> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => pdfInputRef.current?.click()}
+                        onClick={() => setImportModalOpen(true)}
                         className="min-h-[44px] px-4 rounded-xl border border-[#D8D2C5] dark:border-[#34322E] text-sm font-semibold inline-flex items-center gap-2 hover:bg-[#EFEBE2] dark:hover:bg-[#2A2825]"
                       >
                         <FileUp className="w-4 h-4 text-[#1F4E46] dark:text-[#52A696]" />
@@ -833,6 +763,15 @@ export const LibraryView: React.FC<Props> = ({
         t={t}
         onClose={() => setFolderModalOpen(false)}
         onSubmit={handleSaveFolder}
+      />
+
+      <ImportPdfModal
+        open={importModalOpen}
+        uid={user.uid}
+        defaultFolderId={activeFolderId}
+        t={t}
+        onClose={() => setImportModalOpen(false)}
+        onImported={onOpenNotebook}
       />
 
       <ConfirmDialog
