@@ -80,6 +80,22 @@ service cloud.firestore {
       return role is string && role.size() <= 16 && role in ['viewer', 'editor'];
     }
 
+    function isValidDueDate(d) {
+      return d is string && d.size() == 10 && d.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidOptionalDueTime(t) {
+      return t is string && (t.size() == 0 || (t.size() == 5 && t.matches('^([01]\\d|2[0-3]):[0-5]\\d$')));
+    }
+
+    function isValidTaskPriority(p) {
+      return p is string && p.size() <= 16 && p in ['low', 'medium', 'high'];
+    }
+
+    function isValidTaskLinkedType(lt) {
+      return lt is string && lt.size() <= 16 && lt in ['none', 'notebook', 'folder'];
+    }
+
     // --- Collaboration & Link Access Master Gates ---
     function emailKey(email) {
       return email.lower().replace('[^a-z0-9]', '_');
@@ -149,6 +165,24 @@ service cloud.firestore {
         data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
         data.color is string && data.color.size() >= 1 && data.color.size() <= 24 &&
         isValidOptionalId(data.parentId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTask(data, userId, taskId) {
+      return data.id is string && isValidId(data.id) && data.id == taskId &&
+        data.ownerId is string && isValidId(data.ownerId) &&
+        data.ownerId == userId && data.ownerId == request.auth.uid &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.notes is string && data.notes.size() <= 1000 &&
+        isValidDueDate(data.dueDate) &&
+        isValidOptionalDueTime(data.dueTime) &&
+        isValidTaskPriority(data.priority) &&
+        data.completed is bool &&
+        (data.completedAt == null || data.completedAt is timestamp) &&
+        isValidTaskLinkedType(data.linkedType) &&
+        isValidOptionalId(data.linkedId) &&
+        (data.linkedType != 'none' || data.linkedId.size() == 0) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -399,6 +433,54 @@ service cloud.firestore {
         allow delete: if isVerified() &&
           isValidId(userId) &&
           isValidId(folderId) &&
+          isOwner(userId) &&
+          (resource == null || resource.data.ownerId == request.auth.uid);
+      }
+
+      // --- Subcollection: /users/{userId}/tasks/{taskId} ---
+      match /tasks/{taskId} {
+        allow get: if isValidId(userId) && isValidId(taskId) && isOwner(userId) &&
+          (resource == null || resource.data.ownerId == request.auth.uid);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(taskId) &&
+          isOwner(userId) &&
+          incoming().keys().hasAll([
+            'id', 'ownerId', 'title', 'notes', 'dueDate', 'dueTime', 'priority',
+            'completed', 'completedAt', 'linkedType', 'linkedId', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'id', 'ownerId', 'title', 'notes', 'dueDate', 'dueTime', 'priority',
+            'completed', 'completedAt', 'linkedType', 'linkedId', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidTask(incoming(), userId, taskId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+
+        allow update: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(taskId) &&
+          isOwner(userId) &&
+          isValidTask(incoming(), userId, taskId) &&
+          incoming().id == existing().id &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            // Action: Edit Task Details
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'notes', 'dueDate', 'dueTime', 'priority', 'linkedType', 'linkedId', 'updatedAt'
+            ]) ||
+            // Action: Toggle Task Completion
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'completed', 'completedAt', 'updatedAt'
+            ])
+          );
+
+        allow delete: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(taskId) &&
           isOwner(userId) &&
           (resource == null || resource.data.ownerId == request.auth.uid);
       }

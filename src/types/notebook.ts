@@ -194,6 +194,27 @@ export interface PresenceRecord {
   lastSeenAt?: unknown;
 }
 
+export type TaskPriority = 'low' | 'medium' | 'high';
+export type TaskLinkedType = 'none' | 'notebook' | 'folder';
+
+export interface TaskItem {
+  id: string;
+  ownerId: string;
+  title: string;
+  notes: string;
+  /** Local calendar date YYYY-MM-DD */
+  dueDate: string;
+  /** Optional 24h time HH:mm (empty string means all-day) */
+  dueTime: string;
+  priority: TaskPriority;
+  completed: boolean;
+  completedAt: unknown | null;
+  linkedType: TaskLinkedType;
+  linkedId: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export type PageRotation = 0 | 90 | 180 | 270;
 export type ScrollDirection = 'vertical' | 'horizontal';
 
@@ -261,6 +282,10 @@ export const BLUEPRINT_LIMITS = {
   MAX_IMAGE_DATA_URL: 140000,
   MAX_RECOGNIZED_TEXT: 10000,
   MAX_PDF_BG_LENGTH: 350000,
+  MAX_TASK_TITLE: 160,
+  MAX_TASK_NOTES: 1000,
+  DUE_DATE_PATTERN: /^\d{4}-\d{2}-\d{2}$/,
+  DUE_TIME_PATTERN: /^([01]\d|2[0-3]):[0-5]\d$/,
   DEFAULT_PAGE_WIDTH: 794,
   DEFAULT_PAGE_HEIGHT: 1123,
 } as const;

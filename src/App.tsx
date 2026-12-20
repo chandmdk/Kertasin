@@ -13,6 +13,7 @@ import {
   subscribeSharedWithMe,
   subscribeSingleNotebook,
 } from './lib/sharingService';
+import { subscribeTasks } from './lib/taskService';
 import { translations } from './i18n/translations';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { SignInScreen } from './components/SignInScreen';
@@ -26,6 +27,7 @@ import type {
   LanguageCode,
   NotebookItem,
   ShareLinkRecord,
+  TaskItem,
   ThemeMode,
 } from './types/notebook';
 
@@ -87,6 +89,7 @@ function KertasApp() {
 
   const [folders, setFolders] = useState<FolderItem[]>([]);
   const [notebooks, setNotebooks] = useState<NotebookItem[]>([]);
+  const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [sharedCollaborations, setSharedCollaborations] = useState<CollaborationRecord[]>([]);
   const [loadingLibrary, setLoadingLibrary] = useState(false);
 
@@ -148,6 +151,7 @@ function KertasApp() {
       } else {
         setFolders([]);
         setNotebooks([]);
+        setTasks([]);
         setSharedCollaborations([]);
         setActiveNotebookId(null);
         setOpenedNotebookFallback(null);
@@ -222,6 +226,9 @@ function KertasApp() {
       notebooksLoaded = true;
       maybeStopLoading();
     });
+    const unsubTasks = subscribeTasks(uid, (items) => {
+      setTasks(items);
+    });
     const unsubShared = userEmail
       ? subscribeSharedWithMe(userEmail, (items) => {
           setSharedCollaborations(items);
@@ -231,6 +238,7 @@ function KertasApp() {
     return () => {
       unsubFolders();
       unsubNotebooks();
+      unsubTasks();
       unsubShared();
     };
   }, [authReady, uid, userEmail]);
@@ -446,6 +454,7 @@ function KertasApp() {
         user={user}
         folders={folders}
         notebooks={notebooks}
+        tasks={tasks}
         sharedCollaborations={sharedCollaborations}
         loading={loadingLibrary}
         theme={theme}

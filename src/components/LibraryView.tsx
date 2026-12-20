@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   BookOpen,
+  CalendarClock,
   FileText,
   FileUp,
   Folder,
@@ -24,6 +25,7 @@ import { CreateNotebookModal } from './CreateNotebookModal';
 import { CreateFolderModal } from './CreateFolderModal';
 import { ImportPdfModal } from './ImportPdfModal';
 import { ShareNotebookModal } from './ShareNotebookModal';
+import { TimelineView } from './TimelineView';
 import { ConfirmDialog } from './ConfirmDialog';
 import { PWAInstallButton } from './PWAInstallButton';
 import {
@@ -36,6 +38,13 @@ import {
   updateNotebookDetails,
 } from '../lib/notebookService';
 import { removeCollaborator } from '../lib/sharingService';
+import {
+  createTask,
+  deleteTask,
+  toggleTaskCompleted,
+  updateTask,
+  type TaskFormInput,
+} from '../lib/taskService';
 import type { Translations } from '../i18n/translations';
 import {
   COVER_PRESETS,
@@ -43,15 +52,17 @@ import {
   type FolderItem,
   type LanguageCode,
   type NotebookItem,
+  type TaskItem,
   type ThemeMode,
 } from '../types/notebook';
 
-type NavSection = 'all' | 'folders' | 'shared' | 'favorites' | 'search';
+type NavSection = 'all' | 'timeline' | 'folders' | 'shared' | 'favorites' | 'search';
 
 interface Props {
   user: User;
   folders: FolderItem[];
   notebooks: NotebookItem[];
+  tasks: TaskItem[];
   sharedCollaborations: CollaborationRecord[];
   loading: boolean;
   theme: ThemeMode;
@@ -68,6 +79,7 @@ export const LibraryView: React.FC<Props> = ({
   user,
   folders,
   notebooks,
+  tasks,
   sharedCollaborations,
   loading,
   theme,
@@ -193,7 +205,34 @@ export const LibraryView: React.FC<Props> = ({
     return list;
   }, [sharedCollaborations, searchQuery, sortBy]);
 
+  const activeTasksCount = useMemo(
+    () => tasks.filter((tk) => !tk.completed).length,
+    [tasks],
+  );
+
+  const handleCreateTask = async (input: TaskFormInput) => {
+    await createTask(user.uid, input);
+    showToast(t.taskAddedNotice);
+  };
+
+  const handleUpdateTask = async (taskId: string, input: TaskFormInput) => {
+    await updateTask(user.uid, taskId, input);
+    showToast(t.taskUpdatedNotice);
+  };
+
+  const handleToggleTask = async (task: TaskItem) => {
+    const nextDone = !task.completed;
+    await toggleTaskCompleted(user.uid, task.id, nextDone);
+    showToast(nextDone ? t.taskCompletedNotice : t.taskReopenedNotice);
+  };
+
+  const handleDeleteTask = async (task: TaskItem) => {
+    await deleteTask(user.uid, task.id);
+    showToast(t.taskDeletedNotice);
+  };
+
   const currentHeading = useMemo(() => {
+    if (section === 'timeline') return t.timelineTitle;
     if (section === 'shared') return t.navShared;
     if (section === 'favorites') return t.navFavorites;
     if (section === 'search') return t.navSearch;
@@ -232,6 +271,25 @@ export const LibraryView: React.FC<Props> = ({
                 <span className="truncate">{t.navAllDocs}</span>
               </span>
               <span className="font-mono-num text-xs opacity-70">{notebooks.length}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setSection('timeline');
+                setActiveFolderId('');
+              }}
+              className={`w-full min-h-[42px] px-3 rounded-xl flex items-center justify-between text-sm font-medium transition-colors ${
+                section === 'timeline'
+                  ? 'bg-[#1F4E46]/10 dark:bg-[#52A696]/15 text-[#1F4E46] dark:text-[#78C7B8]'
+                  : 'text-[#4D4941] dark:text-[#B5B0A4] hover:bg-[#F2EFE8] dark:hover:bg-[#242320]'
+              }`}
+            >
+              <span className="flex items-center gap-2.5 truncate">
+                <CalendarClock className="w-4 h-4 shrink-0" />
+                <span className="truncate">{t.navTimeline}</span>
+              </span>
+              <span className="font-mono-num text-xs opacity-70">{activeTasksCount}</span>
             </button>
 
             <button
@@ -299,7 +357,10 @@ export const LibraryView: React.FC<Props> = ({
             <div className="space-y-0.5">
               {folders.map((folder) => {
                 const active =
-                  activeFolderId === folder.id && section !== 'favorites' && section !== 'shared';
+                  activeFolderId === folder.id &&
+                  section !== 'favorites' &&
+                  section !== 'shared' &&
+                  section !== 'timeline';
                 return (
                   <div
                     key={folder.id}
@@ -432,11 +493,22 @@ export const LibraryView: React.FC<Props> = ({
               >
                 {t.rootLibrary}
               </button>
-              {activeFolder && section !== 'favorites' && section !== 'shared' && (
+              {activeFolder &&
+                section !== 'favorites' &&
+                section !== 'shared' &&
+                section !== 'timeline' && (
+                  <>
+                    <ChevronRight className="w-4 h-4 shrink-0 opacity-60" />
+                    <span className="text-[#1E1D1A] dark:text-[#F2EFE9] font-semibold truncate">
+                      {activeFolder.name}
+                    </span>
+                  </>
+                )}
+              {section === 'timeline' && (
                 <>
                   <ChevronRight className="w-4 h-4 shrink-0 opacity-60" />
-                  <span className="text-[#1E1D1A] dark:text-[#F2EFE9] font-semibold truncate">
-                    {activeFolder.name}
+                  <span className="text-[#1E1D1A] dark:text-[#F2EFE9] font-semibold">
+                    {t.navTimeline}
                   </span>
                 </>
               )}
@@ -505,7 +577,22 @@ export const LibraryView: React.FC<Props> = ({
           </div>
 
           {/* Mobile Compact Top Utilities */}
-          <div className="flex md:hidden items-center gap-1 shrink-0">
+          <div className="flex md:hidden items-center gap-0.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setSection((prev) => (prev === 'search' ? 'all' : 'search'));
+                setActiveFolderId('');
+              }}
+              className={`min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center transition-colors ${
+                section === 'search'
+                  ? 'text-[#1F4E46] dark:text-[#52A696] bg-[#1F4E46]/10 dark:bg-[#52A696]/15'
+                  : 'text-[#5A564D] dark:text-[#B5B0A4]'
+              }`}
+              aria-label={t.navSearch}
+            >
+              <Search className="w-5 h-5" />
+            </button>
             <button
               type="button"
               onClick={onToggleLanguage}
@@ -567,77 +654,111 @@ export const LibraryView: React.FC<Props> = ({
                 {currentHeading}
               </h1>
               <p className="mt-1 text-xs text-[#6E6A60] dark:text-[#9C978C] font-mono-num">
-                {section === 'shared' ? filteredShared.length : filteredNotebooks.length}{' '}
-                {language === 'id'
-                  ? 'dokumen'
-                  : (section === 'shared' ? filteredShared.length : filteredNotebooks.length) === 1
-                    ? 'document'
-                    : 'documents'}
+                {section === 'timeline'
+                  ? `${activeTasksCount} ${
+                      language === 'id'
+                        ? 'tugas aktif'
+                        : activeTasksCount === 1
+                          ? 'active task'
+                          : 'active tasks'
+                    }`
+                  : `${section === 'shared' ? filteredShared.length : filteredNotebooks.length} ${
+                      language === 'id'
+                        ? 'dokumen'
+                        : (section === 'shared' ? filteredShared.length : filteredNotebooks.length) === 1
+                          ? 'document'
+                          : 'documents'
+                    }`}
               </p>
             </div>
 
-            <div className="flex items-center gap-2">
-              <div className="inline-flex items-center rounded-xl border border-[#E4E0D6] dark:border-[#2E2C28] bg-[#FDFCF9] dark:bg-[#1E1D1B] p-1">
-                <button
-                  type="button"
-                  onClick={() => setSortBy('updated')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-                    sortBy === 'updated'
-                      ? 'bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917]'
-                      : 'text-[#666258] dark:text-[#A09B90]'
-                  }`}
-                >
-                  {t.sortUpdated}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSortBy('title')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-                    sortBy === 'title'
-                      ? 'bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917]'
-                      : 'text-[#666258] dark:text-[#A09B90]'
-                  }`}
-                >
-                  {t.sortTitle}
-                </button>
+            {section !== 'timeline' && (
+              <div className="flex items-center gap-2">
+                <div className="inline-flex items-center rounded-xl border border-[#E4E0D6] dark:border-[#2E2C28] bg-[#FDFCF9] dark:bg-[#1E1D1B] p-1">
+                  <button
+                    type="button"
+                    onClick={() => setSortBy('updated')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                      sortBy === 'updated'
+                        ? 'bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917]'
+                        : 'text-[#666258] dark:text-[#A09B90]'
+                    }`}
+                  >
+                    {t.sortUpdated}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSortBy('title')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                      sortBy === 'title'
+                        ? 'bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917]'
+                        : 'text-[#666258] dark:text-[#A09B90]'
+                    }`}
+                  >
+                    {t.sortTitle}
+                  </button>
+                </div>
               </div>
-            </div>
+            )}
           </div>
 
           {/* Mobile Action Bar (New Notebook / Import PDF / New Folder / Install PWA) */}
-          <div className="flex md:hidden items-center gap-2 overflow-x-auto pb-1">
-            <button
-              type="button"
-              onClick={() => {
-                setEditingNotebook(null);
-                setNotebookModalOpen(true);
+          {section !== 'timeline' && (
+            <div className="flex md:hidden items-center gap-2 overflow-x-auto pb-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingNotebook(null);
+                  setNotebookModalOpen(true);
+                }}
+                className="min-h-[44px] px-4 rounded-xl bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{t.newNotebook}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setImportModalOpen(true)}
+                className="min-h-[44px] px-3.5 rounded-xl border border-[#D8D2C5] dark:border-[#34322E] bg-[#FDFCF9] dark:bg-[#1E1D1B] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <FileUp className="w-4 h-4 text-[#1F4E46] dark:text-[#52A696]" />
+                <span>{t.importPdf}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingFolder(null);
+                  setFolderModalOpen(true);
+                }}
+                className="min-h-[44px] px-3.5 rounded-xl border border-[#D8D2C5] dark:border-[#34322E] bg-[#FDFCF9] dark:bg-[#1E1D1B] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <FolderPlus className="w-4 h-4 text-[#1F4E46] dark:text-[#52A696]" />
+                <span>{t.newFolder}</span>
+              </button>
+              <PWAInstallButton t={t} compact />
+            </div>
+          )}
+
+          {/* Timeline & Deadlines Workspace */}
+          {section === 'timeline' && (
+            <TimelineView
+              tasks={tasks}
+              notebooks={notebooks}
+              folders={folders}
+              loading={loading}
+              language={language}
+              t={t}
+              onCreateTask={handleCreateTask}
+              onUpdateTask={handleUpdateTask}
+              onToggleTask={handleToggleTask}
+              onDeleteTask={handleDeleteTask}
+              onOpenNotebook={onOpenNotebook}
+              onOpenFolder={(folderId) => {
+                setActiveFolderId(folderId);
+                setSection('all');
               }}
-              className="min-h-[44px] px-4 rounded-xl bg-[#1F4E46] dark:bg-[#52A696] text-[#F6F4EF] dark:text-[#121917] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-            >
-              <Plus className="w-4 h-4" />
-              <span>{t.newNotebook}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setImportModalOpen(true)}
-              className="min-h-[44px] px-3.5 rounded-xl border border-[#D8D2C5] dark:border-[#34322E] bg-[#FDFCF9] dark:bg-[#1E1D1B] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-            >
-              <FileUp className="w-4 h-4 text-[#1F4E46] dark:text-[#52A696]" />
-              <span>{t.importPdf}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setEditingFolder(null);
-                setFolderModalOpen(true);
-              }}
-              className="min-h-[44px] px-3.5 rounded-xl border border-[#D8D2C5] dark:border-[#34322E] bg-[#FDFCF9] dark:bg-[#1E1D1B] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-            >
-              <FolderPlus className="w-4 h-4 text-[#1F4E46] dark:text-[#52A696]" />
-              <span>{t.newFolder}</span>
-            </button>
-            <PWAInstallButton t={t} compact />
-          </div>
+            />
+          )}
 
           {/* Mobile Folders View */}
           {section === 'folders' && (
@@ -802,7 +923,9 @@ export const LibraryView: React.FC<Props> = ({
           )}
 
           {/* Owned Notebooks Grid */}
-          {section !== 'shared' && (section !== 'folders' || !!activeFolder) && (
+          {section !== 'shared' &&
+            section !== 'timeline' &&
+            (section !== 'folders' || !!activeFolder) && (
             <>
               {loading ? (
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-5 sm:gap-7">
@@ -897,10 +1020,10 @@ export const LibraryView: React.FC<Props> = ({
           {(
             [
               { id: 'all', label: t.navAllDocs, Icon: BookOpen },
+              { id: 'timeline', label: t.navTimeline, Icon: CalendarClock },
               { id: 'folders', label: t.navFolders, Icon: Folder },
               { id: 'shared', label: t.navShared, Icon: Users },
               { id: 'favorites', label: t.navFavorites, Icon: Star },
-              { id: 'search', label: t.navSearch, Icon: Search },
             ] as const
           ).map(({ id, label, Icon }) => {
             const active = section === id;

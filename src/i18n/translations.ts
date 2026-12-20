@@ -261,6 +261,61 @@ export interface Translations {
   liveActiveNow: (count: number) => string;
   onPageNum: (num: number) => string;
   sharedLabel: string;
+  // Timeline & Tasks
+  navTimeline: string;
+  timelineTitle: string;
+  timelineViewList: string;
+  timelineViewCalendar: string;
+  newTask: string;
+  editTask: string;
+  deleteTaskConfirm: string;
+  taskTitleLabel: string;
+  taskTitlePlaceholder: string;
+  taskDueDateLabel: string;
+  taskDueTimeLabel: string;
+  taskDueTimeOptionalHint: string;
+  taskPriorityLabel: string;
+  priorityHigh: string;
+  priorityMedium: string;
+  priorityLow: string;
+  taskNotesLabel: string;
+  taskNotesPlaceholder: string;
+  taskLinkLabel: string;
+  taskLinkNone: string;
+  taskLinkNotebook: string;
+  taskLinkFolder: string;
+  taskSelectNotebook: string;
+  taskSelectFolder: string;
+  taskFilterActive: string;
+  taskFilterAll: string;
+  taskFilterCompleted: string;
+  taskFilterAllPriorities: string;
+  taskSearchPlaceholder: string;
+  bucketOverdue: string;
+  bucketToday: string;
+  bucketTomorrow: string;
+  bucketThisWeek: string;
+  bucketUpcoming: string;
+  bucketCompleted: string;
+  summaryOverdue: string;
+  summaryToday: string;
+  summaryUpcoming: string;
+  summaryDone: string;
+  emptyTimelineTitle: string;
+  emptyTimelineDesc: string;
+  emptyDayTasks: string;
+  addTaskOnDate: string;
+  calendarTodayBtn: string;
+  allDayLabel: string;
+  daysOverdue: (days: number) => string;
+  daysLeft: (days: number) => string;
+  taskAddedNotice: string;
+  taskUpdatedNotice: string;
+  taskCompletedNotice: string;
+  taskReopenedNotice: string;
+  taskDeletedNotice: string;
+  markComplete: string;
+  markIncomplete: string;
 }
 
 const id: Translations = {
@@ -543,6 +598,60 @@ const id: Translations = {
   liveActiveNow: (count) => `${count} aktif`,
   onPageNum: (num) => `Hal. ${num}`,
   sharedLabel: 'Dibagikan',
+  navTimeline: 'Timeline',
+  timelineTitle: 'Timeline Tugas',
+  timelineViewList: 'Daftar',
+  timelineViewCalendar: 'Kalender',
+  newTask: 'Tugas Baru',
+  editTask: 'Ubah Tugas',
+  deleteTaskConfirm: 'Hapus tugas ini dari Timeline?',
+  taskTitleLabel: 'Judul Tugas',
+  taskTitlePlaceholder: 'Misal: Kumpulkan Makalah Patologi Bab 5',
+  taskDueDateLabel: 'Tanggal Deadline',
+  taskDueTimeLabel: 'Jam Deadline',
+  taskDueTimeOptionalHint: 'Opsional (kosongkan untuk sepanjang hari)',
+  taskPriorityLabel: 'Prioritas',
+  priorityHigh: 'Tinggi',
+  priorityMedium: 'Sedang',
+  priorityLow: 'Rendah',
+  taskNotesLabel: 'Catatan',
+  taskNotesPlaceholder: 'Detail tugas, referensi halaman, atau pengingat...',
+  taskLinkLabel: 'Tautkan ke Pustaka',
+  taskLinkNone: 'Tidak ditautkan',
+  taskLinkNotebook: 'Buku Catatan',
+  taskLinkFolder: 'Folder',
+  taskSelectNotebook: 'Pilih buku catatan...',
+  taskSelectFolder: 'Pilih folder...',
+  taskFilterActive: 'Aktif',
+  taskFilterAll: 'Semua',
+  taskFilterCompleted: 'Selesai',
+  taskFilterAllPriorities: 'Semua Prioritas',
+  taskSearchPlaceholder: 'Cari tugas atau catatan...',
+  bucketOverdue: 'Terlambat',
+  bucketToday: 'Hari Ini',
+  bucketTomorrow: 'Besok',
+  bucketThisWeek: 'Minggu Ini',
+  bucketUpcoming: 'Mendatang',
+  bucketCompleted: 'Selesai',
+  summaryOverdue: 'Terlambat',
+  summaryToday: 'Hari Ini',
+  summaryUpcoming: 'Mendatang',
+  summaryDone: 'Selesai',
+  emptyTimelineTitle: 'Belum ada tugas di Timeline',
+  emptyTimelineDesc: 'Tambahkan tugas beserta tanggal deadline dan tautkan ke buku catatan Anda agar semua tenggat waktu tetap terkendali.',
+  emptyDayTasks: 'Tidak ada deadline tugas di tanggal ini.',
+  addTaskOnDate: 'Tambah di Tanggal Ini',
+  calendarTodayBtn: 'Hari Ini',
+  allDayLabel: 'Sepanjang hari',
+  daysOverdue: (days) => (days <= 0 ? 'Lewat jam deadline' : `Terlambat ${days} hari`),
+  daysLeft: (days) => (days === 1 ? 'Besok' : `${days} hari lagi`),
+  taskAddedNotice: 'Tugas ditambahkan ke Timeline',
+  taskUpdatedNotice: 'Tugas diperbarui',
+  taskCompletedNotice: 'Tugas ditandai selesai',
+  taskReopenedNotice: 'Tugas dibuka kembali',
+  taskDeletedNotice: 'Tugas dihapus',
+  markComplete: 'Tandai selesai',
+  markIncomplete: 'Buka kembali tugas',
 };
 
 const en: Translations = {
@@ -825,6 +934,60 @@ const en: Translations = {
   liveActiveNow: (count) => `${count} online`,
   onPageNum: (num) => `Page ${num}`,
   sharedLabel: 'Shared',
+  navTimeline: 'Timeline',
+  timelineTitle: 'Task Timeline',
+  timelineViewList: 'List',
+  timelineViewCalendar: 'Calendar',
+  newTask: 'New Task',
+  editTask: 'Edit Task',
+  deleteTaskConfirm: 'Delete this task from your Timeline?',
+  taskTitleLabel: 'Task Title',
+  taskTitlePlaceholder: 'e.g. Submit Chapter 5 Pathology Essay',
+  taskDueDateLabel: 'Due Date',
+  taskDueTimeLabel: 'Due Time',
+  taskDueTimeOptionalHint: 'Optional (leave blank for all-day)',
+  taskPriorityLabel: 'Priority',
+  priorityHigh: 'High',
+  priorityMedium: 'Medium',
+  priorityLow: 'Low',
+  taskNotesLabel: 'Notes',
+  taskNotesPlaceholder: 'Details, page references, or reminders...',
+  taskLinkLabel: 'Link to Library',
+  taskLinkNone: 'Not linked',
+  taskLinkNotebook: 'Notebook',
+  taskLinkFolder: 'Folder',
+  taskSelectNotebook: 'Choose a notebook...',
+  taskSelectFolder: 'Choose a folder...',
+  taskFilterActive: 'Active',
+  taskFilterAll: 'All',
+  taskFilterCompleted: 'Completed',
+  taskFilterAllPriorities: 'All Priorities',
+  taskSearchPlaceholder: 'Search tasks or notes...',
+  bucketOverdue: 'Overdue',
+  bucketToday: 'Today',
+  bucketTomorrow: 'Tomorrow',
+  bucketThisWeek: 'This Week',
+  bucketUpcoming: 'Upcoming',
+  bucketCompleted: 'Completed',
+  summaryOverdue: 'Overdue',
+  summaryToday: 'Due Today',
+  summaryUpcoming: 'Upcoming',
+  summaryDone: 'Done',
+  emptyTimelineTitle: 'No tasks on your Timeline yet',
+  emptyTimelineDesc: 'Add assignments with due dates and link them directly to your notebooks or folders to stay ahead of every deadline.',
+  emptyDayTasks: 'No task deadlines on this date.',
+  addTaskOnDate: 'Add on This Date',
+  calendarTodayBtn: 'Today',
+  allDayLabel: 'All day',
+  daysOverdue: (days) => (days <= 0 ? 'Past due time' : `${days}d overdue`),
+  daysLeft: (days) => (days === 1 ? 'Tomorrow' : `In ${days}d`),
+  taskAddedNotice: 'Task added to Timeline',
+  taskUpdatedNotice: 'Task updated',
+  taskCompletedNotice: 'Task marked complete',
+  taskReopenedNotice: 'Task reopened',
+  taskDeletedNotice: 'Task deleted',
+  markComplete: 'Mark complete',
+  markIncomplete: 'Reopen task',
 };
 
 export const translations: Record<LanguageCode, Translations> = { id, en };

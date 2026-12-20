@@ -492,6 +492,87 @@
         }
       },
       "required": ["uid", "notebookId", "displayName", "photoURL", "color", "activePageNumber", "role", "lastSeenAt"]
+    },
+    "Task": {
+      "title": "Task",
+      "description": "User deadline task displayed in the Timeline view, optionally linked to a notebook or folder.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "dueDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "dueTime": {
+          "type": "string",
+          "maxLength": 5
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["low", "medium", "high"]
+        },
+        "completed": {
+          "type": "boolean"
+        },
+        "completedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp when task was completed, or null when active."
+        },
+        "linkedType": {
+          "type": "string",
+          "enum": ["none", "notebook", "folder"]
+        },
+        "linkedId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "notes",
+        "dueDate",
+        "dueTime",
+        "priority",
+        "completed",
+        "completedAt",
+        "linkedType",
+        "linkedId",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -502,6 +583,10 @@
     "/users/{userId}/folders/{folderId}": {
       "schema": { "$ref": "#/entities/Folder" },
       "description": "Folders owned by the user."
+    },
+    "/users/{userId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/Task" },
+      "description": "Timeline tasks and deadlines owned by the user."
     },
     "/users/{userId}/notebooks/{notebookId}": {
       "schema": { "$ref": "#/entities/Notebook" },
