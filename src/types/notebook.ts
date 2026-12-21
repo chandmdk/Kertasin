@@ -105,6 +105,12 @@ export interface PageImageData {
   width: number;
   height: number;
   dataUrl: string;
+  /** Clockwise rotation angle in degrees (0..359) */
+  rotation?: number;
+  /** Mirror horizontally (left-right) */
+  flipX?: boolean;
+  /** Mirror vertically (top-bottom) */
+  flipY?: boolean;
 }
 
 export interface UserProfile {

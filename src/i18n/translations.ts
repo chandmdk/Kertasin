@@ -125,6 +125,12 @@ export interface Translations {
   stickyTapHint: string;
   imageInsertLabel: string;
   imageLimitReached: string;
+  imageDuplicate: string;
+  imageResizeHandle: string;
+  imageRotate90: string;
+  imageRotateHandle: string;
+  imageFlipHorizontal: string;
+  imageFlipVertical: string;
   penFountain: string;
   penBallpoint: string;
   penBrush: string;
@@ -444,6 +450,12 @@ const id: Translations = {
   stickyTapHint: 'Ketuk area halaman untuk menempel catatan',
   imageInsertLabel: 'Sisipkan Gambar',
   imageLimitReached: 'Maksimal 12 gambar per halaman.',
+  imageDuplicate: 'Duplikat Gambar',
+  imageResizeHandle: 'Ubah Ukuran Gambar',
+  imageRotate90: 'Putar 90°',
+  imageRotateHandle: 'Putar Bebas Gambar',
+  imageFlipHorizontal: 'Balik Horizontal',
+  imageFlipVertical: 'Balik Vertikal',
   penFountain: 'Fountain',
   penBallpoint: 'Pulpen',
   penBrush: 'Kuas',
@@ -780,6 +792,12 @@ const en: Translations = {
   stickyTapHint: 'Tap anywhere on the page to place a sticky note',
   imageInsertLabel: 'Insert Image',
   imageLimitReached: 'Maximum 12 images per page.',
+  imageDuplicate: 'Duplicate Image',
+  imageResizeHandle: 'Resize Image',
+  imageRotate90: 'Rotate 90°',
+  imageRotateHandle: 'Rotate Image',
+  imageFlipHorizontal: 'Flip Horizontal',
+  imageFlipVertical: 'Flip Vertical',
   penFountain: 'Fountain',
   penBallpoint: 'Ballpoint',
   penBrush: 'Brush',

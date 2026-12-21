@@ -43,6 +43,7 @@ interface Props {
   zoom: number;
   canUndo: boolean;
   canRedo: boolean;
+  autoSelectImage?: { pageId: string; imageId: string; nonce: number } | null;
   t: Translations;
   onZoomChange: (zoom: number) => void;
   onUndo: () => void;
@@ -50,6 +51,7 @@ interface Props {
   onActivePageChange: (pageId: string) => void;
   onCommitChange: (pageId: string, next: PageContentSnapshot) => void;
   onOcrSelectedStrokes: (pageId: string, strokes: StrokeData[]) => void;
+  onNotify?: (message: string) => void;
 }
 
 export const NotebookCanvas: React.FC<Props> = ({
@@ -81,6 +83,7 @@ export const NotebookCanvas: React.FC<Props> = ({
   zoom,
   canUndo,
   canRedo,
+  autoSelectImage,
   t,
   onZoomChange,
   onUndo,
@@ -88,6 +91,7 @@ export const NotebookCanvas: React.FC<Props> = ({
   onActivePageChange,
   onCommitChange,
   onOcrSelectedStrokes,
+  onNotify,
 }) => {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const pageElsRef = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -337,11 +341,13 @@ export const NotebookCanvas: React.FC<Props> = ({
               tapePattern={tapePattern}
               stickyColor={stickyColor}
               palmRejection={palmRejection}
+              autoSelectImage={autoSelectImage}
               t={t}
               registerPageEl={registerPageEl}
               onActivatePage={onActivePageChange}
               onCommitChange={onCommitChange}
               onOcrSelectedStrokes={onOcrSelectedStrokes}
+              onNotify={onNotify}
             />
           ))}
         </div>

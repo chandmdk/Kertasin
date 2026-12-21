@@ -308,6 +308,11 @@ export const NotebookEditor: React.FC<Props> = ({
   const [loadingPages, setLoadingPages] = useState(true);
   const [activePageId, setActivePageId] = useState<string>('');
   const [scrollRequest, setScrollRequest] = useState<{ pageId: string; nonce: number } | null>(null);
+  const [autoSelectImage, setAutoSelectImage] = useState<{
+    pageId: string;
+    imageId: string;
+    nonce: number;
+  } | null>(null);
   const [draftsByPageId, setDraftsByPageId] = useState<Record<string, PageContentSnapshot>>({});
   const [syncState, setSyncState] = useState<'synced' | 'saving' | 'error'>('synced');
   const [noticeText, setNoticeText] = useState<string>('');
@@ -939,6 +944,7 @@ export const NotebookEditor: React.FC<Props> = ({
         images: [...existingImages, newImage].slice(0, BLUEPRINT_LIMITS.MAX_IMAGES),
       });
       setTool('pan');
+      setAutoSelectImage({ pageId: activePage.id, imageId: newImage.id, nonce: Date.now() });
       setOpenPopover(null);
     } finally {
       setInsertingImage(false);
@@ -2195,6 +2201,7 @@ export const NotebookEditor: React.FC<Props> = ({
             zoom={zoom}
             canUndo={canEdit && activeUndoStack.length > 0}
             canRedo={canEdit && activeRedoStack.length > 0}
+            autoSelectImage={autoSelectImage}
             t={t}
             onZoomChange={setZoom}
             onUndo={handleUndo}
@@ -2202,6 +2209,7 @@ export const NotebookEditor: React.FC<Props> = ({
             onActivePageChange={setActivePageId}
             onCommitChange={handleCommitChange}
             onOcrSelectedStrokes={(pageId, selected) => void runHandwritingOcr(pageId, selected)}
+            onNotify={showTransientNotice}
           />
         )}
 

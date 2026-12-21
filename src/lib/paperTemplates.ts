@@ -632,7 +632,16 @@ export async function renderPageToDataUrl(
     await new Promise<void>((resolve) => {
       const el = new Image();
       el.onload = () => {
-        ctx.drawImage(el, pageImg.x, pageImg.y, pageImg.width, pageImg.height);
+        ctx.save();
+        ctx.translate(pageImg.x + pageImg.width / 2, pageImg.y + pageImg.height / 2);
+        if (pageImg.rotation) {
+          ctx.rotate((pageImg.rotation * Math.PI) / 180);
+        }
+        if (pageImg.flipX || pageImg.flipY) {
+          ctx.scale(pageImg.flipX ? -1 : 1, pageImg.flipY ? -1 : 1);
+        }
+        ctx.drawImage(el, -pageImg.width / 2, -pageImg.height / 2, pageImg.width, pageImg.height);
+        ctx.restore();
         resolve();
       };
       el.onerror = () => resolve();

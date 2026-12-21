@@ -1,5 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Bold, Eye, EyeOff, GripHorizontal, GripVertical, Sparkles, Trash2 } from 'lucide-react';
+import {
+  Bold,
+  Copy,
+  Eye,
+  EyeOff,
+  FlipHorizontal2,
+  FlipVertical2,
+  GripHorizontal,
+  GripVertical,
+  RotateCw,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
 import {
   drawPaperTemplate,
   drawShape,
@@ -148,11 +160,53 @@ interface Props {
   tapePattern: TapePattern;
   stickyColor: string;
   palmRejection: boolean;
+  autoSelectImage?: { pageId: string; imageId: string; nonce: number } | null;
   t: Translations;
   registerPageEl: (pageId: string, el: HTMLDivElement | null) => void;
   onActivatePage: (pageId: string) => void;
   onCommitChange: (pageId: string, next: PageContentSnapshot) => void;
   onOcrSelectedStrokes: (pageId: string, strokes: StrokeData[]) => void;
+  onNotify?: (message: string) => void;
+}
+
+type ResizeCorner = 'nw' | 'ne' | 'sw' | 'se';
+const MIN_IMAGE_SIZE = 48;
+const CARDINAL_ANGLES = [0, 90, 180, 270];
+const ROTATE_SNAP_THRESHOLD = 6;
+
+function normalizeAngle(deg: number): number {
+  return ((Math.round(deg) % 360) + 360) % 360;
+}
+
+function snapCardinalAngle(rawDeg: number): { angle: number; snapped: boolean } {
+  const norm = ((rawDeg % 360) + 360) % 360;
+  for (const target of CARDINAL_ANGLES) {
+    const diff = Math.abs(norm - target);
+    const wrappedDiff = Math.min(diff, 360 - diff);
+    if (wrappedDiff <= ROTATE_SNAP_THRESHOLD) {
+      return { angle: target, snapped: true };
+    }
+  }
+  return { angle: normalizeAngle(norm), snapped: false };
+}
+
+function getRotatedBoundingBox(x: number, y: number, w: number, h: number, deg: number) {
+  if (!deg) {
+    return { minX: x, minY: y, maxX: x + w, maxY: y + h };
+  }
+  const rad = (deg * Math.PI) / 180;
+  const cos = Math.abs(Math.cos(rad));
+  const sin = Math.abs(Math.sin(rad));
+  const cx = x + w / 2;
+  const cy = y + h / 2;
+  const halfW = (w * cos + h * sin) / 2;
+  const halfH = (w * sin + h * cos) / 2;
+  return {
+    minX: cx - halfW,
+    minY: cy - halfH,
+    maxX: cx + halfW,
+    maxY: cy + halfH,
+  };
 }
 
 export const PageSurface: React.FC<Props> = React.memo(
@@ -181,11 +235,13 @@ export const PageSurface: React.FC<Props> = React.memo(
     tapePattern,
     stickyColor,
     palmRejection,
+    autoSelectImage,
     t,
     registerPageEl,
     onActivatePage,
     onCommitChange,
     onOcrSelectedStrokes,
+    onNotify,
   }) => {
     const bgCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const inkCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -211,6 +267,15 @@ export const PageSurface: React.FC<Props> = React.memo(
     const [activeTextId, setActiveTextId] = useState<string | null>(null);
     const [activeStickyId, setActiveStickyId] = useState<string | null>(null);
     const [activeImageId, setActiveImageId] = useState<string | null>(null);
+    const [imageTransformPreview, setImageTransformPreview] = useState<{
+      id: string;
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      rotation: number;
+      snappedAngle?: boolean;
+    } | null>(null);
     const [activeTapeId, setActiveTapeId] = useState<string | null>(null);
     const [snapFlash, setSnapFlash] = useState(false);
 
@@ -255,13 +320,27 @@ export const PageSurface: React.FC<Props> = React.memo(
     } | null>(null);
     const imageDragRef = useRef<{
       id: string;
-      mode: 'move' | 'resize';
+      mode: 'move' | 'resize' | 'rotate';
+      corner?: ResizeCorner;
       startClientX: number;
       startClientY: number;
       origX: number;
       origY: number;
       origW: number;
       origH: number;
+      origRotation: number;
+      centerX?: number;
+      centerY?: number;
+      startPointerAngle?: number;
+      moved: boolean;
+    } | null>(null);
+    const imageTransformLatestRef = useRef<{
+      id: string;
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      rotation: number;
     } | null>(null);
 
     const clearHoldTimer = useCallback(() => {
@@ -297,8 +376,34 @@ export const PageSurface: React.FC<Props> = React.memo(
       if (readOnly || tool !== 'text') setActiveTextId(null);
       if (readOnly || tool !== 'sticky') setActiveStickyId(null);
       if (readOnly || tool !== 'tape') setActiveTapeId(null);
-      if (readOnly || tool !== 'pan') setActiveImageId(null);
+      if (readOnly || tool !== 'pan') {
+        setActiveImageId(null);
+        imageDragRef.current = null;
+        imageTransformLatestRef.current = null;
+        setImageTransformPreview(null);
+      }
     }, [readOnly, tool, clearLassoSelection]);
+
+    // Auto-select freshly imported image on this page (once per import nonce)
+    const lastAutoSelectNonceRef = useRef<number>(0);
+    useEffect(() => {
+      if (
+        !readOnly &&
+        autoSelectImage &&
+        autoSelectImage.pageId === page.id &&
+        autoSelectImage.nonce !== lastAutoSelectNonceRef.current
+      ) {
+        lastAutoSelectNonceRef.current = autoSelectImage.nonce;
+        setActiveImageId(autoSelectImage.imageId);
+      }
+    }, [autoSelectImage, page.id, readOnly]);
+
+    // Clear stale image selection if image was removed or undone
+    useEffect(() => {
+      if (activeImageId && !images.some((im) => im.id === activeImageId)) {
+        setActiveImageId(null);
+      }
+    }, [activeImageId, images]);
 
     const commitSnapshot = useCallback(
       (patch: Partial<PageContentSnapshot>) => {
@@ -765,8 +870,11 @@ export const PageSurface: React.FC<Props> = React.memo(
 
       const { x, y } = clientToPage(e.clientX, e.clientY);
 
-      // In Read-Only mode OR Pan mode: Study Tape remains tappable for active recall!
+      // In Read-Only mode OR Pan mode: deselect active image on empty tap & keep Study Tape tappable
       if (readOnly || tool === 'pan') {
+        if (!readOnly && activeImageId) {
+          setActiveImageId(null);
+        }
         const hitTape = [...workingTapesRef.current]
           .reverse()
           .find((tp) => hitTestRect(tp.x, tp.y, tp.width, tp.height, x, y, 4));
@@ -1294,13 +1402,226 @@ export const PageSurface: React.FC<Props> = React.memo(
       commitSnapshot({ stickyNotes: stickyNotes.filter((sn) => sn.id !== id) });
     };
 
-    const updateImage = (id: string, patch: Partial<PageImageData>) => {
-      commitSnapshot({ images: images.map((im) => (im.id === id ? { ...im, ...patch } : im)) });
+    const updateImage = useCallback(
+      (id: string, patch: Partial<PageImageData>) => {
+        commitSnapshot({ images: images.map((im) => (im.id === id ? { ...im, ...patch } : im)) });
+      },
+      [commitSnapshot, images],
+    );
+
+    const deleteImage = useCallback(
+      (id: string) => {
+        if (activeImageId === id) setActiveImageId(null);
+        imageDragRef.current = null;
+        imageTransformLatestRef.current = null;
+        setImageTransformPreview(null);
+        commitSnapshot({ images: images.filter((im) => im.id !== id) });
+      },
+      [activeImageId, commitSnapshot, images],
+    );
+
+    const duplicateImage = useCallback(
+      (id: string) => {
+        if (images.length >= BLUEPRINT_LIMITS.MAX_IMAGES) {
+          onNotify?.(t.imageLimitReached);
+          return;
+        }
+        const src = images.find((im) => im.id === id);
+        if (!src) return;
+        let nextX = Math.min(Math.max(0, page.width - src.width), src.x + 24);
+        let nextY = Math.min(Math.max(0, page.height - src.height), src.y + 24);
+        if (nextX === src.x && nextY === src.y) {
+          nextX = Math.max(0, src.x - 24);
+          nextY = Math.max(0, src.y - 24);
+        }
+        const duplicated: PageImageData = {
+          ...src,
+          id: makeSafeId('img'),
+          x: Math.round(nextX),
+          y: Math.round(nextY),
+        };
+        commitSnapshot({
+          images: [...images, duplicated].slice(0, BLUEPRINT_LIMITS.MAX_IMAGES),
+        });
+        setActiveImageId(duplicated.id);
+      },
+      [commitSnapshot, images, onNotify, page.height, page.width, t.imageLimitReached],
+    );
+
+    const rotateImage90 = useCallback(
+      (id: string) => {
+        const src = images.find((im) => im.id === id);
+        if (!src) return;
+        const curr = normalizeAngle(src.rotation ?? 0);
+        const nextRot = (Math.floor(curr / 90) * 90 + 90) % 360;
+        updateImage(id, { rotation: nextRot });
+      },
+      [images, updateImage],
+    );
+
+    const flipImage = useCallback(
+      (id: string, axis: 'x' | 'y') => {
+        const src = images.find((im) => im.id === id);
+        if (!src) return;
+        if (axis === 'x') {
+          updateImage(id, { flipX: !src.flipX });
+        } else {
+          updateImage(id, { flipY: !src.flipY });
+        }
+      },
+      [images, updateImage],
+    );
+
+    const computeFreeResize = useCallback(
+      (
+        drag: {
+          origX: number;
+          origY: number;
+          origW: number;
+          origH: number;
+          origRotation: number;
+          corner?: ResizeCorner;
+        },
+        dx: number,
+        dy: number,
+      ) => {
+        const corner = drag.corner ?? 'se';
+        const rot = normalizeAngle(drag.origRotation);
+
+        if (rot === 0) {
+          const origLeft = drag.origX;
+          const origTop = drag.origY;
+          const origRight = drag.origX + drag.origW;
+          const origBottom = drag.origY + drag.origH;
+
+          let left = origLeft;
+          let top = origTop;
+          let right = origRight;
+          let bottom = origBottom;
+
+          if (corner === 'nw' || corner === 'sw') {
+            left = Math.max(0, Math.min(origRight - MIN_IMAGE_SIZE, Math.round(origLeft + dx)));
+          }
+          if (corner === 'ne' || corner === 'se') {
+            right = Math.min(page.width, Math.max(origLeft + MIN_IMAGE_SIZE, Math.round(origRight + dx)));
+          }
+          if (corner === 'nw' || corner === 'ne') {
+            top = Math.max(0, Math.min(origBottom - MIN_IMAGE_SIZE, Math.round(origTop + dy)));
+          }
+          if (corner === 'sw' || corner === 'se') {
+            bottom = Math.min(page.height, Math.max(origTop + MIN_IMAGE_SIZE, Math.round(origBottom + dy)));
+          }
+
+          return {
+            x: left,
+            y: top,
+            width: Math.max(MIN_IMAGE_SIZE, right - left),
+            height: Math.max(MIN_IMAGE_SIZE, bottom - top),
+          };
+        }
+
+        // Rotated-axis local projection keeping the opposite corner anchored in page space
+        const rad = (rot * Math.PI) / 180;
+        const cos = Math.cos(rad);
+        const sin = Math.sin(rad);
+        const localDx = dx * cos + dy * sin;
+        const localDy = -dx * sin + dy * cos;
+
+        const signX = corner === 'ne' || corner === 'se' ? 1 : -1;
+        const signY = corner === 'sw' || corner === 'se' ? 1 : -1;
+
+        const nextW = Math.max(
+          MIN_IMAGE_SIZE,
+          Math.min(page.width, Math.round(drag.origW + signX * localDx)),
+        );
+        const nextH = Math.max(
+          MIN_IMAGE_SIZE,
+          Math.min(page.height, Math.round(drag.origH + signY * localDy)),
+        );
+
+        const dHalfX = (signX * (nextW - drag.origW)) / 2;
+        const dHalfY = (signY * (nextH - drag.origH)) / 2;
+        const origCx = drag.origX + drag.origW / 2;
+        const origCy = drag.origY + drag.origH / 2;
+        const newCx = origCx + (dHalfX * cos - dHalfY * sin);
+        const newCy = origCy + (dHalfX * sin + dHalfY * cos);
+
+        return {
+          x: Math.round(newCx - nextW / 2),
+          y: Math.round(newCy - nextH / 2),
+          width: nextW,
+          height: nextH,
+        };
+      },
+      [page.height, page.width],
+    );
+
+    const finishImageTransform = useCallback(() => {
+      const drag = imageDragRef.current;
+      const latest = imageTransformLatestRef.current;
+      imageDragRef.current = null;
+      imageTransformLatestRef.current = null;
+      setImageTransformPreview(null);
+      setSnapGuides({ x: null, y: null });
+      if (drag && drag.moved && latest && latest.id === drag.id) {
+        updateImage(latest.id, {
+          x: latest.x,
+          y: latest.y,
+          width: latest.width,
+          height: latest.height,
+          rotation: normalizeAngle(latest.rotation),
+        });
+      }
+    }, [updateImage]);
+
+    // Keyboard shortcuts when an image is selected (Escape to deselect, Delete/Backspace to remove)
+    useEffect(() => {
+      if (readOnly || !activeImageId) return;
+      const handleKeyDown = (e: KeyboardEvent) => {
+        const target = e.target as HTMLElement | null;
+        if (
+          target &&
+          (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+        ) {
+          return;
+        }
+        if (e.key === 'Escape') {
+          setActiveImageId(null);
+        } else if (e.key === 'Delete' || e.key === 'Backspace') {
+          e.preventDefault();
+          deleteImage(activeImageId);
+        }
+      };
+      window.addEventListener('keydown', handleKeyDown);
+      return () => window.removeEventListener('keydown', handleKeyDown);
+    }, [activeImageId, deleteImage, readOnly]);
+
+    const getEffectiveImageRect = (im: PageImageData) => {
+      const isLassoSel = selectedImageIds.has(im.id);
+      if (imageTransformPreview && imageTransformPreview.id === im.id) {
+        return {
+          x: imageTransformPreview.x,
+          y: imageTransformPreview.y,
+          width: imageTransformPreview.width,
+          height: imageTransformPreview.height,
+          rotation: imageTransformPreview.rotation,
+          snappedAngle: Boolean(imageTransformPreview.snappedAngle),
+        };
+      }
+      return {
+        x: im.x + (isLassoSel ? lassoDragVisual.dx : 0),
+        y: im.y + (isLassoSel ? lassoDragVisual.dy : 0),
+        width: im.width,
+        height: im.height,
+        rotation: normalizeAngle(im.rotation ?? 0),
+        snappedAngle: false,
+      };
     };
-    const deleteImage = (id: string) => {
-      if (activeImageId === id) setActiveImageId(null);
-      commitSnapshot({ images: images.filter((im) => im.id !== id) });
-    };
+
+    const activeImageObj = useMemo(
+      () => (!readOnly && activeImageId ? images.find((im) => im.id === activeImageId) || null : null),
+      [activeImageId, images, readOnly],
+    );
 
     const activeTapeObj = useMemo(
       () => (activeTapeId ? tapes.find((tp) => tp.id === activeTapeId) || null : null),
@@ -1364,125 +1685,37 @@ export const PageSurface: React.FC<Props> = React.memo(
                 className="absolute inset-0 w-full h-full block pointer-events-none"
               />
 
-              {/* Layer 2: Inserted Page Images */}
+              {/* Layer 2: Visual Page Images (rendered beneath ink canvas so users can annotate on top) */}
               <div className="absolute inset-0 pointer-events-none">
                 {images.map((im) => {
                   const isLassoSel = selectedImageIds.has(im.id);
-                  const isActive = !readOnly && activeImageId === im.id;
-                  const interactive = !readOnly && (tool === 'pan' || isActive);
+                  const rect = getEffectiveImageRect(im);
+                  const flipTransform =
+                    im.flipX || im.flipY
+                      ? `scale(${im.flipX ? -1 : 1}, ${im.flipY ? -1 : 1})`
+                      : undefined;
                   return (
                     <div
                       key={im.id}
                       style={{
-                        left: `${im.x + (isLassoSel ? lassoDragVisual.dx : 0)}px`,
-                        top: `${im.y + (isLassoSel ? lassoDragVisual.dy : 0)}px`,
-                        width: `${im.width}px`,
-                        height: `${im.height}px`,
+                        left: `${rect.x}px`,
+                        top: `${rect.y}px`,
+                        width: `${rect.width}px`,
+                        height: `${rect.height}px`,
+                        transform: rect.rotation ? `rotate(${rect.rotation}deg)` : undefined,
+                        transformOrigin: 'center center',
                       }}
-                      onClick={(e) => {
-                        if (!interactive) return;
-                        e.stopPropagation();
-                        onActivatePage(page.id);
-                        setActiveImageId(im.id);
-                      }}
-                      className={`absolute rounded-md transition-shadow ${
-                        interactive ? 'pointer-events-auto' : 'pointer-events-none'
-                      } ${
-                        isLassoSel || isActive
-                          ? 'ring-2 ring-[#1F4E46] dark:ring-[#52A696] ring-offset-1'
-                          : ''
+                      className={`absolute rounded-md pointer-events-none ${
+                        isLassoSel ? 'ring-2 ring-[#1F4E46] dark:ring-[#52A696] ring-offset-1' : ''
                       }`}
                     >
                       <img
                         src={im.dataUrl}
                         alt=""
                         draggable={false}
-                        onPointerDown={(e) => {
-                          if (!interactive) return;
-                          e.stopPropagation();
-                          onActivatePage(page.id);
-                          setActiveImageId(im.id);
-                          (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-                          imageDragRef.current = {
-                            id: im.id,
-                            mode: 'move',
-                            startClientX: e.clientX,
-                            startClientY: e.clientY,
-                            origX: im.x,
-                            origY: im.y,
-                            origW: im.width,
-                            origH: im.height,
-                          };
-                        }}
-                        onPointerMove={(e) => {
-                          const drag = imageDragRef.current;
-                          if (!drag || drag.id !== im.id || drag.mode !== 'move') return;
-                          e.stopPropagation();
-                          const { dx, dy } = screenDeltaToPage(
-                            e.clientX - drag.startClientX,
-                            e.clientY - drag.startClientY,
-                          );
-                          const rawX = Math.max(0, Math.min(page.width - im.width, Math.round(drag.origX + dx)));
-                          const rawY = Math.max(0, Math.min(page.height - im.height, Math.round(drag.origY + dy)));
-                          const snapped = snapBoxPosition(im.id, rawX, rawY, im.width, im.height);
-                          setSnapGuides({ x: snapped.guideX, y: snapped.guideY });
-                          updateImage(im.id, { x: snapped.x, y: snapped.y });
-                        }}
-                        onPointerUp={() => {
-                          imageDragRef.current = null;
-                          setSnapGuides({ x: null, y: null });
-                        }}
-                        className="w-full h-full object-contain rounded-md select-none cursor-move"
+                        style={{ transform: flipTransform }}
+                        className="w-full h-full object-fill rounded-md select-none"
                       />
-
-                      {isActive && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              deleteImage(im.id);
-                            }}
-                            className="absolute -top-3 -right-3 w-7 h-7 rounded-full bg-[#FDFCF9] dark:bg-[#1E1D1B] border border-[#DED9CD] dark:border-[#34322E] text-red-700 dark:text-red-400 shadow-md flex items-center justify-center"
-                            aria-label={t.delete}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                          <div
-                            onPointerDown={(e) => {
-                              e.stopPropagation();
-                              (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-                              imageDragRef.current = {
-                                id: im.id,
-                                mode: 'resize',
-                                startClientX: e.clientX,
-                                startClientY: e.clientY,
-                                origX: im.x,
-                                origY: im.y,
-                                origW: im.width,
-                                origH: im.height,
-                              };
-                            }}
-                            onPointerMove={(e) => {
-                              const drag = imageDragRef.current;
-                              if (!drag || drag.id !== im.id || drag.mode !== 'resize') return;
-                              e.stopPropagation();
-                              const { dx } = screenDeltaToPage(
-                                e.clientX - drag.startClientX,
-                                e.clientY - drag.startClientY,
-                              );
-                              const aspect = drag.origH / Math.max(1, drag.origW);
-                              const nextW = Math.max(80, Math.min(page.width - drag.origX, Math.round(drag.origW + dx)));
-                              const nextH = Math.max(60, Math.round(nextW * aspect));
-                              updateImage(im.id, { width: nextW, height: nextH });
-                            }}
-                            onPointerUp={() => {
-                              imageDragRef.current = null;
-                            }}
-                            className="absolute -bottom-2 -right-2 w-5 h-5 rounded-md bg-[#1F4E46] dark:bg-[#52A696] border-2 border-white dark:border-[#141413] shadow cursor-nwse-resize"
-                          />
-                        </>
-                      )}
                     </div>
                   );
                 })}
@@ -1825,6 +2058,429 @@ export const PageSurface: React.FC<Props> = React.memo(
                       </div>
                     );
                   })}
+                </div>
+              )}
+
+              {/* Layer 6: Interactive Image Selection, 4-Corner Free Resize & Rotate Overlay (above ink canvas) */}
+              {!readOnly && images.length > 0 && (tool === 'pan' || activeImageId !== null) && (
+                <div className="absolute inset-0 pointer-events-none z-25">
+                  {images.map((im) => {
+                    const isActive = activeImageId === im.id;
+                    const interactive = tool === 'pan' || isActive;
+                    const rect = getEffectiveImageRect(im);
+                    const imRotation = normalizeAngle(im.rotation ?? 0);
+                    const cornerConfigs: {
+                      corner: ResizeCorner;
+                      posClass: string;
+                      cursorClass: string;
+                    }[] = [
+                      { corner: 'nw', posClass: '-top-4 -left-4', cursorClass: 'cursor-nwse-resize' },
+                      { corner: 'ne', posClass: '-top-4 -right-4', cursorClass: 'cursor-nesw-resize' },
+                      { corner: 'sw', posClass: '-bottom-4 -left-4', cursorClass: 'cursor-nesw-resize' },
+                      { corner: 'se', posClass: '-bottom-4 -right-4', cursorClass: 'cursor-nwse-resize' },
+                    ];
+
+                    return (
+                      <div
+                        key={im.id}
+                        style={{
+                          left: `${rect.x}px`,
+                          top: `${rect.y}px`,
+                          width: `${rect.width}px`,
+                          height: `${rect.height}px`,
+                          transform: rect.rotation ? `rotate(${rect.rotation}deg)` : undefined,
+                          transformOrigin: 'center center',
+                        }}
+                        onPointerDown={(e) => {
+                          if (!interactive) return;
+                          if (e.pointerType === 'mouse' && e.button !== 0) return;
+                          e.stopPropagation();
+                          onActivatePage(page.id);
+                          setActiveImageId(im.id);
+                          (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                          imageDragRef.current = {
+                            id: im.id,
+                            mode: 'move',
+                            startClientX: e.clientX,
+                            startClientY: e.clientY,
+                            origX: im.x,
+                            origY: im.y,
+                            origW: im.width,
+                            origH: im.height,
+                            origRotation: imRotation,
+                            moved: false,
+                          };
+                          imageTransformLatestRef.current = {
+                            id: im.id,
+                            x: im.x,
+                            y: im.y,
+                            width: im.width,
+                            height: im.height,
+                            rotation: imRotation,
+                          };
+                        }}
+                        onPointerMove={(e) => {
+                          const drag = imageDragRef.current;
+                          if (!drag || drag.id !== im.id || drag.mode !== 'move') return;
+                          e.stopPropagation();
+                          const { dx, dy } = screenDeltaToPage(
+                            e.clientX - drag.startClientX,
+                            e.clientY - drag.startClientY,
+                          );
+                          if (!drag.moved && Math.hypot(dx, dy) < 2) return;
+                          drag.moved = true;
+                          const rawX = Math.max(
+                            0,
+                            Math.min(page.width - drag.origW, Math.round(drag.origX + dx)),
+                          );
+                          const rawY = Math.max(
+                            0,
+                            Math.min(page.height - drag.origH, Math.round(drag.origY + dy)),
+                          );
+                          const snapped = snapBoxPosition(im.id, rawX, rawY, drag.origW, drag.origH);
+                          setSnapGuides({ x: snapped.guideX, y: snapped.guideY });
+                          const next = {
+                            id: im.id,
+                            x: snapped.x,
+                            y: snapped.y,
+                            width: drag.origW,
+                            height: drag.origH,
+                            rotation: drag.origRotation,
+                          };
+                          imageTransformLatestRef.current = next;
+                          setImageTransformPreview(next);
+                        }}
+                        onPointerUp={(e) => {
+                          if (imageDragRef.current?.id === im.id && imageDragRef.current.mode === 'move') {
+                            e.stopPropagation();
+                            finishImageTransform();
+                          }
+                        }}
+                        onPointerCancel={() => {
+                          if (imageDragRef.current?.id === im.id && imageDragRef.current.mode === 'move') {
+                            finishImageTransform();
+                          }
+                        }}
+                        className={`absolute rounded-md select-none touch-none ${
+                          interactive ? 'pointer-events-auto cursor-move' : 'pointer-events-none'
+                        } ${
+                          isActive
+                            ? 'ring-2 ring-[#1F4E46] dark:ring-[#52A696] bg-[#1F4E46]/[0.03]'
+                            : 'hover:ring-1 hover:ring-[#1F4E46]/55 dark:hover:ring-[#52A696]/65'
+                        }`}
+                      >
+                        {isActive &&
+                          cornerConfigs.map(({ corner, posClass, cursorClass: cCursor }) => (
+                            <div
+                              key={corner}
+                              role="slider"
+                              aria-label={t.imageResizeHandle}
+                              aria-valuenow={Math.round(rect.width)}
+                              onPointerDown={(e) => {
+                                if (e.pointerType === 'mouse' && e.button !== 0) return;
+                                e.stopPropagation();
+                                onActivatePage(page.id);
+                                (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                                imageDragRef.current = {
+                                  id: im.id,
+                                  mode: 'resize',
+                                  corner,
+                                  startClientX: e.clientX,
+                                  startClientY: e.clientY,
+                                  origX: im.x,
+                                  origY: im.y,
+                                  origW: im.width,
+                                  origH: im.height,
+                                  origRotation: imRotation,
+                                  moved: false,
+                                };
+                                imageTransformLatestRef.current = {
+                                  id: im.id,
+                                  x: im.x,
+                                  y: im.y,
+                                  width: im.width,
+                                  height: im.height,
+                                  rotation: imRotation,
+                                };
+                              }}
+                              onPointerMove={(e) => {
+                                const drag = imageDragRef.current;
+                                if (
+                                  !drag ||
+                                  drag.id !== im.id ||
+                                  drag.mode !== 'resize' ||
+                                  drag.corner !== corner
+                                ) {
+                                  return;
+                                }
+                                e.stopPropagation();
+                                const { dx, dy } = screenDeltaToPage(
+                                  e.clientX - drag.startClientX,
+                                  e.clientY - drag.startClientY,
+                                );
+                                if (!drag.moved && Math.hypot(dx, dy) < 1.5) return;
+                                drag.moved = true;
+                                const resized = computeFreeResize(drag, dx, dy);
+                                const next = { id: im.id, ...resized, rotation: drag.origRotation };
+                                imageTransformLatestRef.current = next;
+                                setImageTransformPreview(next);
+                              }}
+                              onPointerUp={(e) => {
+                                if (
+                                  imageDragRef.current?.id === im.id &&
+                                  imageDragRef.current.mode === 'resize'
+                                ) {
+                                  e.stopPropagation();
+                                  finishImageTransform();
+                                }
+                              }}
+                              onPointerCancel={() => {
+                                if (
+                                  imageDragRef.current?.id === im.id &&
+                                  imageDragRef.current.mode === 'resize'
+                                ) {
+                                  finishImageTransform();
+                                }
+                              }}
+                              className={`absolute ${posClass} w-11 h-11 flex items-center justify-center touch-none select-none z-10 ${cCursor}`}
+                            >
+                              <span className="w-3.5 h-3.5 rounded-[4px] bg-[#1F4E46] dark:bg-[#52A696] border-2 border-[#FDFCF9] dark:border-[#141413] shadow-sm pointer-events-none" />
+                            </div>
+                          ))}
+
+                        {/* Free-Rotate Lollipop Handle (bottom-center of rotated frame, 44x44 touch target) */}
+                        {isActive && (
+                          <>
+                            <div
+                              aria-hidden="true"
+                              className="pointer-events-none absolute left-1/2 -bottom-4 -translate-x-1/2 w-[1.5px] h-4 bg-[#1F4E46] dark:bg-[#52A696]"
+                            />
+                            <div
+                              role="slider"
+                              aria-label={t.imageRotateHandle}
+                              aria-valuemin={0}
+                              aria-valuemax={359}
+                              aria-valuenow={rect.rotation}
+                              title={t.imageRotateHandle}
+                              onPointerDown={(e) => {
+                                if (e.pointerType === 'mouse' && e.button !== 0) return;
+                                e.stopPropagation();
+                                onActivatePage(page.id);
+                                (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                                const cx = im.x + im.width / 2;
+                                const cy = im.y + im.height / 2;
+                                const pt = clientToPage(e.clientX, e.clientY);
+                                const startAngle = Math.atan2(pt.y - cy, pt.x - cx) * (180 / Math.PI);
+                                imageDragRef.current = {
+                                  id: im.id,
+                                  mode: 'rotate',
+                                  startClientX: e.clientX,
+                                  startClientY: e.clientY,
+                                  origX: im.x,
+                                  origY: im.y,
+                                  origW: im.width,
+                                  origH: im.height,
+                                  origRotation: imRotation,
+                                  centerX: cx,
+                                  centerY: cy,
+                                  startPointerAngle: startAngle,
+                                  moved: false,
+                                };
+                                imageTransformLatestRef.current = {
+                                  id: im.id,
+                                  x: im.x,
+                                  y: im.y,
+                                  width: im.width,
+                                  height: im.height,
+                                  rotation: imRotation,
+                                };
+                              }}
+                              onPointerMove={(e) => {
+                                const drag = imageDragRef.current;
+                                if (
+                                  !drag ||
+                                  drag.id !== im.id ||
+                                  drag.mode !== 'rotate' ||
+                                  drag.centerX === undefined ||
+                                  drag.centerY === undefined ||
+                                  drag.startPointerAngle === undefined
+                                ) {
+                                  return;
+                                }
+                                e.stopPropagation();
+                                const pt = clientToPage(e.clientX, e.clientY);
+                                const currAngle =
+                                  Math.atan2(pt.y - drag.centerY, pt.x - drag.centerX) * (180 / Math.PI);
+                                const deltaDeg = currAngle - drag.startPointerAngle;
+                                if (!drag.moved && Math.abs(deltaDeg) < 0.8) return;
+                                drag.moved = true;
+                                const { angle, snapped } = snapCardinalAngle(drag.origRotation + deltaDeg);
+                                const next = {
+                                  id: im.id,
+                                  x: drag.origX,
+                                  y: drag.origY,
+                                  width: drag.origW,
+                                  height: drag.origH,
+                                  rotation: angle,
+                                };
+                                imageTransformLatestRef.current = next;
+                                setImageTransformPreview({ ...next, snappedAngle: snapped });
+                              }}
+                              onPointerUp={(e) => {
+                                if (imageDragRef.current?.id === im.id && imageDragRef.current.mode === 'rotate') {
+                                  e.stopPropagation();
+                                  finishImageTransform();
+                                }
+                              }}
+                              onPointerCancel={() => {
+                                if (imageDragRef.current?.id === im.id && imageDragRef.current.mode === 'rotate') {
+                                  finishImageTransform();
+                                }
+                              }}
+                              className="absolute left-1/2 -bottom-11 -translate-x-1/2 w-11 h-11 flex items-center justify-center touch-none select-none z-10 cursor-grab active:cursor-grabbing"
+                            >
+                              <span
+                                className={`w-7 h-7 rounded-full flex items-center justify-center shadow-md border-2 transition-colors pointer-events-none ${
+                                  rect.snappedAngle
+                                    ? 'bg-[#1F4E46] dark:bg-[#52A696] border-[#FDFCF9] dark:border-[#141413] text-[#FDFCF9] dark:text-[#121917]'
+                                    : 'bg-[#FDFCF9] dark:bg-[#1E1D1B] border-[#1F4E46] dark:border-[#52A696] text-[#1F4E46] dark:text-[#52A696]'
+                                }`}
+                              >
+                                <RotateCw className="w-3.5 h-3.5" />
+                              </span>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    );
+                  })}
+
+                  {/* Non-clipping Floating Image Action Bar (Dimensions · Angle | Rotate 90° · Flip H/V | Duplicate · Delete) */}
+                  {activeImageObj && (() => {
+                    const rect = getEffectiveImageRect(activeImageObj);
+                    const bbox = getRotatedBoundingBox(
+                      rect.x,
+                      rect.y,
+                      rect.width,
+                      rect.height,
+                      rect.rotation,
+                    );
+                    const isRotating =
+                      imageTransformPreview?.id === activeImageObj.id &&
+                      imageDragRef.current?.mode === 'rotate';
+                    const showAngle = rect.rotation !== 0 || isRotating;
+                    const barW = showAngle ? 310 : 272;
+                    const barLeft = Math.max(
+                      8,
+                      Math.min(page.width - barW - 8, Math.round((bbox.minX + bbox.maxX) / 2 - barW / 2)),
+                    );
+                    const barTop =
+                      bbox.minY >= 50
+                        ? Math.round(bbox.minY - 46)
+                        : bbox.maxY + 56 <= page.height
+                          ? Math.round(bbox.maxY + 12)
+                          : Math.max(8, Math.round(bbox.minY + 8));
+                    return (
+                      <div
+                        style={{ left: `${barLeft}px`, top: `${barTop}px` }}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => e.stopPropagation()}
+                        className="pointer-events-auto absolute z-30 flex items-center gap-0.5 rounded-xl border border-[#DED9CD] dark:border-[#34322E] bg-[#FDFCF9]/95 dark:bg-[#1E1D1B]/95 backdrop-blur-md px-2 py-1 shadow-md"
+                      >
+                        <span className="font-mono-num text-[11px] font-medium text-[#666258] dark:text-[#A09B90] px-1 select-none whitespace-nowrap flex items-center gap-1">
+                          <span>
+                            {Math.round(rect.width)}×{Math.round(rect.height)}
+                          </span>
+                          {showAngle && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span
+                                className={
+                                  rect.snappedAngle
+                                    ? 'text-[#1F4E46] dark:text-[#52A696] font-semibold'
+                                    : ''
+                                }
+                              >
+                                {rect.rotation}°
+                              </span>
+                            </>
+                          )}
+                        </span>
+                        <div className="w-px h-4 bg-[#E4E0D6] dark:bg-[#2E2C28] mx-0.5" />
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            rotateImage90(activeImageObj.id);
+                          }}
+                          title={t.imageRotate90}
+                          aria-label={t.imageRotate90}
+                          className="min-w-[32px] min-h-[32px] rounded-lg flex items-center justify-center text-[#3D3A33] dark:text-[#D5D0C5] hover:bg-[#EFEBE2] dark:hover:bg-[#2A2825] transition-colors"
+                        >
+                          <RotateCw className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            flipImage(activeImageObj.id, 'x');
+                          }}
+                          title={t.imageFlipHorizontal}
+                          aria-label={t.imageFlipHorizontal}
+                          aria-pressed={Boolean(activeImageObj.flipX)}
+                          className={`min-w-[32px] min-h-[32px] rounded-lg flex items-center justify-center transition-colors ${
+                            activeImageObj.flipX
+                              ? 'bg-[#1F4E46] text-[#F6F4EF] dark:bg-[#52A696] dark:text-[#121917]'
+                              : 'text-[#3D3A33] dark:text-[#D5D0C5] hover:bg-[#EFEBE2] dark:hover:bg-[#2A2825]'
+                          }`}
+                        >
+                          <FlipHorizontal2 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            flipImage(activeImageObj.id, 'y');
+                          }}
+                          title={t.imageFlipVertical}
+                          aria-label={t.imageFlipVertical}
+                          aria-pressed={Boolean(activeImageObj.flipY)}
+                          className={`min-w-[32px] min-h-[32px] rounded-lg flex items-center justify-center transition-colors ${
+                            activeImageObj.flipY
+                              ? 'bg-[#1F4E46] text-[#F6F4EF] dark:bg-[#52A696] dark:text-[#121917]'
+                              : 'text-[#3D3A33] dark:text-[#D5D0C5] hover:bg-[#EFEBE2] dark:hover:bg-[#2A2825]'
+                          }`}
+                        >
+                          <FlipVertical2 className="w-3.5 h-3.5" />
+                        </button>
+                        <div className="w-px h-4 bg-[#E4E0D6] dark:bg-[#2E2C28] mx-0.5" />
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            duplicateImage(activeImageObj.id);
+                          }}
+                          title={t.imageDuplicate}
+                          aria-label={t.imageDuplicate}
+                          className="min-w-[32px] min-h-[32px] rounded-lg flex items-center justify-center text-[#3D3A33] dark:text-[#D5D0C5] hover:bg-[#EFEBE2] dark:hover:bg-[#2A2825] transition-colors"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            deleteImage(activeImageObj.id);
+                          }}
+                          title={t.delete}
+                          aria-label={t.delete}
+                          className="min-w-[32px] min-h-[32px] rounded-lg flex items-center justify-center text-red-700 dark:text-red-400 hover:bg-red-500/10 transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
 
